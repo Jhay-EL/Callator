@@ -1,0 +1,3 @@
+-keep class com.callator.shizuku.ShizukuAudioUserService { *; }
+-keep interface com.callator.shizuku.ICallerAudioService { *; }
+-keep class com.callator.shizuku.ICallerAudioService$* { *; }
