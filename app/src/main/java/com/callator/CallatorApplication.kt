@@ -1,0 +1,82 @@
+package com.callator
+
+import android.app.Application
+import com.callator.data.AiContextRepository
+import com.callator.data.AiSuggestionEngine
+import com.callator.data.CallHistoryStore
+import com.callator.data.ContactsRepository
+import com.callator.data.SettingsRepository
+import com.callator.network.LocalTtsAudioPlayer
+import com.callator.network.OnDeviceReplySuggestionClient
+import com.callator.network.OnDeviceTranslationManager
+import com.callator.service.CallTranslationController
+import com.callator.shizuku.ShizukuAudioBridge
+import com.callator.telecom.CallRepository
+
+class CallatorApplication : Application() {
+
+    lateinit var settingsRepository: SettingsRepository
+        private set
+
+    lateinit var aiContextRepository: AiContextRepository
+        private set
+
+    lateinit var contactsRepository: ContactsRepository
+        private set
+
+    lateinit var callHistoryStore: CallHistoryStore
+        private set
+
+    lateinit var shizukuAudioBridge: ShizukuAudioBridge
+        private set
+
+    lateinit var onDeviceSuggestionClient: OnDeviceReplySuggestionClient
+        private set
+
+    lateinit var onDeviceTranslationManager: OnDeviceTranslationManager
+        private set
+
+    lateinit var localTtsAudioPlayer: LocalTtsAudioPlayer
+        private set
+
+    lateinit var translationController: CallTranslationController
+        private set
+
+    lateinit var callRepository: CallRepository
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        settingsRepository = SettingsRepository(this)
+        aiContextRepository = AiContextRepository(this)
+        contactsRepository = ContactsRepository(this)
+        callHistoryStore = CallHistoryStore(this)
+        shizukuAudioBridge = ShizukuAudioBridge(this)
+
+        val currentSettings = settingsRepository.settings.value
+        onDeviceSuggestionClient = OnDeviceReplySuggestionClient().apply {
+            setPreferFastNpu(currentSettings.aiSuggestionEngine == AiSuggestionEngine.NANO_FAST)
+            refreshStatusAsync()
+        }
+        onDeviceTranslationManager = OnDeviceTranslationManager(onDeviceSuggestionClient).apply {
+            warmupAsync()
+        }
+        localTtsAudioPlayer = LocalTtsAudioPlayer(this).apply {
+            setEnabled(currentSettings.localTtsPlaybackEnabled)
+        }
+        translationController = CallTranslationController(
+            context = this,
+            settingsRepository = settingsRepository,
+            aiContextRepository = aiContextRepository,
+            shizukuAudioBridge = shizukuAudioBridge,
+            onDeviceSuggestionClient = onDeviceSuggestionClient,
+            onDeviceTranslationManager = onDeviceTranslationManager,
+            localTtsAudioPlayer = localTtsAudioPlayer
+        )
+        callRepository = CallRepository(
+            context = this,
+            callHistoryStore = callHistoryStore,
+            translationController = translationController
+        )
+    }
+}
