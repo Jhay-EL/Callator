@@ -1,0 +1,1767 @@
+package com.callator.ui
+
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonGroup
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.callator.CallatorApplication
+import com.callator.data.AiContextProfile
+import com.callator.data.AiSuggestionLanguage
+import com.callator.data.AiSuggestionTone
+import com.callator.data.CallAudioSourceOption
+import com.callator.network.ConnectionPhase
+import com.callator.network.ReplySuggestion
+import com.callator.service.CallTranslationService
+import com.callator.service.CaptionEntry
+import com.callator.service.SuggestionTurnGroup
+import com.callator.telecom.ActiveCallState
+import com.callator.telecom.CallNotificationHelper
+import com.callator.telecom.CallUiStatus
+import com.callator.ui.theme.CallatorTheme
+import kotlinx.coroutines.delay
+
+class InCallActivity : ComponentActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        }
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
+        super.onCreate(savedInstanceState)
+        val app = application as CallatorApplication
+
+        setContent {
+            // Keep the In-Call screen dark and high-contrast while harmonizing with Dynamic Color.
+            CallatorTheme(darkTheme = true, dynamicColor = true) {
+                val activeCall by app.callRepository.activeCall.collectAsState()
+                val translationState by app.translationController.uiState.collectAsState()
+                val settings by app.settingsRepository.settings.collectAsState()
+                val aiContextState by app.aiContextRepository.state.collectAsState()
+
+                LaunchedEffect(activeCall) {
+                    val call = activeCall
+                    if (call == null || call.status == CallUiStatus.DISCONNECTED) {
+                        delay(1200)
+                        if (app.callRepository.activeCall.value == null ||
+                            app.callRepository.activeCall.value?.status == CallUiStatus.DISCONNECTED
+                        ) {
+                            finish()
+                        }
+                    }
+                }
+
+                InCallScreen(
+                    call = activeCall,
+                    isTranslating = translationState.isTranslating,
+                    isRecording = translationState.isRecording,
+                    phase = translationState.phase,
+                    statusNote = translationState.statusNote,
+                    errorMessage = translationState.errorMessage,
+                    recordingError = translationState.recordingError,
+                    captions = translationState.captions,
+                    showOriginalSpeech = settings.showOriginalSpeech,
+                    localTtsPlaybackEnabled = settings.localTtsPlaybackEnabled,
+                    autoStartTranslation = settings.autoStartTranslation,
+                    currentAudioSource = settings.audioSourceOption,
+                    suggestions = translationState.suggestions,
+                    suggestionHistory = translationState.suggestionHistory,
+                    isSuggesting = translationState.isSuggesting,
+                    suggestionError = translationState.suggestionError,
+                    suggestionSource = translationState.suggestionSource,
+                    aiSuggestionsEnabled = settings.aiSuggestionsEnabled,
+                    suggestionLanguage = settings.aiSuggestionLanguage,
+                    suggestionTone = settings.aiSuggestionTone,
+                    aiContextProfiles = aiContextState.profiles,
+                    activeProfileId = aiContextState.activeProfile?.id.orEmpty(),
+                    activeProfileTitle = aiContextState.activeProfile?.title.orEmpty(),
+                    onSelectAiContextProfile = { app.translationController.selectAiContextProfile(it) },
+                    onSelectAiSuggestionTone = { app.translationController.setAiSuggestionTone(it) },
+                    onRequestSuggestion = { app.translationController.requestSuggestionNow() },
+                    onToggleAiSuggestions = { app.translationController.setAiSuggestionsEnabled(it) },
+                    onToggleLocalTtsPlayback = {
+                        app.translationController.setLocalTtsPlaybackEnabled(!settings.localTtsPlaybackEnabled)
+                    },
+                    onAnswer = {
+                        CallNotificationHelper.cancelIncomingCallNotification(this@InCallActivity)
+                        app.callRepository.answerCall()
+                    },
+                    onHangup = {
+                        CallNotificationHelper.cancelIncomingCallNotification(this@InCallActivity)
+                        app.callRepository.disconnectOrRejectCall()
+                    },
+                    onToggleMute = { app.callRepository.toggleMute() },
+                    onToggleSpeaker = { app.callRepository.toggleSpeaker() },
+                    onToggleTranslate = {
+                        if (translationState.isTranslating) {
+                            CallTranslationService.stop(this@InCallActivity)
+                        } else {
+                            CallTranslationService.start(this@InCallActivity)
+                        }
+                    },
+                    onToggleRecord = {
+                        if (translationState.isRecording) {
+                            CallTranslationService.stopRecording(this@InCallActivity)
+                        } else {
+                            CallTranslationService.startRecording(this@InCallActivity)
+                        }
+                    },
+                    onSwitchToVoiceCallAndRetry = {
+                        app.settingsRepository.setAudioSourceOption(CallAudioSourceOption.VOICE_CALL)
+                        CallTranslationService.start(this@InCallActivity)
+                    }
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun InCallScreen(
+    call: ActiveCallState?,
+    isTranslating: Boolean,
+    isRecording: Boolean,
+    phase: ConnectionPhase,
+    statusNote: String?,
+    errorMessage: String?,
+    recordingError: String?,
+    captions: List<CaptionEntry>,
+    showOriginalSpeech: Boolean,
+    localTtsPlaybackEnabled: Boolean,
+    autoStartTranslation: Boolean,
+    currentAudioSource: CallAudioSourceOption,
+    suggestions: List<ReplySuggestion>,
+    suggestionHistory: List<SuggestionTurnGroup>,
+    isSuggesting: Boolean,
+    suggestionError: String?,
+    suggestionSource: String?,
+    aiSuggestionsEnabled: Boolean,
+    suggestionLanguage: AiSuggestionLanguage,
+    suggestionTone: AiSuggestionTone,
+    aiContextProfiles: List<AiContextProfile>,
+    activeProfileId: String,
+    activeProfileTitle: String,
+    onSelectAiContextProfile: (String) -> Unit,
+    onSelectAiSuggestionTone: (AiSuggestionTone) -> Unit,
+    onRequestSuggestion: () -> Unit,
+    onToggleAiSuggestions: (Boolean) -> Unit,
+    onToggleLocalTtsPlayback: () -> Unit,
+    onAnswer: () -> Unit,
+    onHangup: () -> Unit,
+    onToggleMute: () -> Unit,
+    onToggleSpeaker: () -> Unit,
+    onToggleTranslate: () -> Unit,
+    onToggleRecord: () -> Unit,
+    onSwitchToVoiceCallAndRetry: () -> Unit
+) {
+    var elapsedSeconds by remember { mutableLongStateOf(0L) }
+    var aiCardExpanded by remember { mutableStateOf(true) }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(call?.status, call?.connectedAtMillis) {
+        if (call?.status == CallUiStatus.ACTIVE && call.connectedAtMillis != null) {
+            while (true) {
+                elapsedSeconds = ((System.currentTimeMillis() - call.connectedAtMillis) / 1000L)
+                    .coerceAtLeast(0L)
+                delay(1000)
+            }
+        } else {
+            elapsedSeconds = 0L
+        }
+    }
+
+    LaunchedEffect(captions.size, captions.lastOrNull()?.translatedEnglish) {
+        if (captions.isNotEmpty()) {
+            listState.animateScrollToItem(captions.lastIndex)
+        }
+    }
+
+    val badgeContainer by animateColorAsState(
+        targetValue = when (phase) {
+            ConnectionPhase.READY -> MaterialTheme.colorScheme.primaryContainer
+            ConnectionPhase.CONNECTING -> MaterialTheme.colorScheme.secondaryContainer
+            ConnectionPhase.ERROR -> MaterialTheme.colorScheme.errorContainer
+            ConnectionPhase.DISCONNECTED -> MaterialTheme.colorScheme.surfaceContainerHighest
+        },
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "phase_badge_bg"
+    )
+    val badgeContent by animateColorAsState(
+        targetValue = when (phase) {
+            ConnectionPhase.READY -> MaterialTheme.colorScheme.onPrimaryContainer
+            ConnectionPhase.CONNECTING -> MaterialTheme.colorScheme.onSecondaryContainer
+            ConnectionPhase.ERROR -> MaterialTheme.colorScheme.onErrorContainer
+            ConnectionPhase.DISCONNECTED -> MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "phase_badge_fg"
+    )
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background
+    ) { innerPadding ->
+        if (call?.status == CallUiStatus.RINGING) {
+            IncomingCallContent(
+                call = call,
+                autoStartTranslation = autoStartTranslation,
+                aiContextProfiles = aiContextProfiles,
+                activeProfileId = activeProfileId,
+                activeProfileTitle = activeProfileTitle,
+                aiSuggestionsEnabled = aiSuggestionsEnabled,
+                suggestionTone = suggestionTone,
+                onSelectAiContextProfile = onSelectAiContextProfile,
+                onSelectAiSuggestionTone = onSelectAiSuggestionTone,
+                onToggleAiSuggestions = onToggleAiSuggestions,
+                onDecline = onHangup,
+                onAnswer = onAnswer,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            )
+            return@Scaffold
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = call?.callerName?.takeIf { it.isNotBlank() } ?: call?.phoneNumber ?: "Call Ended",
+                        style = MaterialTheme.typography.headlineSmallEmphasized,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!call?.callerName.isNullOrBlank() && !call?.phoneNumber.isNullOrBlank()) {
+                        Text(
+                            text = call?.phoneNumber.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(10.dp))
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(50)
+                ) {
+                    Text(
+                        text = when (call?.status) {
+                            CallUiStatus.RINGING -> "Incoming Call"
+                            CallUiStatus.DIALING -> "Calling..."
+                            CallUiStatus.HOLDING -> "On Hold"
+                            CallUiStatus.ACTIVE -> formatDuration(elapsedSeconds)
+                            CallUiStatus.DISCONNECTED, null -> "Disconnected"
+                        },
+                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = MaterialTheme.shapes.extraLarge,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .heightIn(min = 130.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Translate,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Caller • English",
+                                style = MaterialTheme.typography.titleMediumEmphasized
+                            )
+                        }
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                onClick = onToggleLocalTtsPlayback,
+                                color = if (localTtsPlaybackEnabled) {
+                                    MaterialTheme.colorScheme.tertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHighest
+                                },
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier.height(32.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                                        contentDescription = "Toggle spoken TTS",
+                                        tint = if (localTtsPlaybackEnabled) {
+                                            MaterialTheme.colorScheme.onTertiaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = if (localTtsPlaybackEnabled) "TTS On" else "TTS",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (localTtsPlaybackEnabled) {
+                                            MaterialTheme.colorScheme.onTertiaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        softWrap = false,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+
+                            if (isRecording) {
+                                Surface(
+                                    color = Color(0xFFDC2626),
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier.height(32.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.FiberManualRecord,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(10.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "REC",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                            softWrap = false,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+
+                            Surface(
+                                color = badgeContainer,
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier.height(32.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (phase == ConnectionPhase.CONNECTING) {
+                                        LoadingIndicator(
+                                            color = badgeContent,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                    }
+                                    Text(
+                                        text = when (phase) {
+                                            ConnectionPhase.READY -> "LIVE"
+                                            ConnectionPhase.CONNECTING -> "CONNECTING"
+                                            ConnectionPhase.ERROR -> "ERROR"
+                                            ConnectionPhase.DISCONNECTED -> "OFF"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = badgeContent,
+                                        softWrap = false,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(visible = phase == ConnectionPhase.READY) {
+                        Column {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            LinearWavyProgressIndicator(
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+
+                    if (!statusNote.isNullOrBlank() && phase != ConnectionPhase.READY) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = statusNote,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (!errorMessage.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                            shape = MaterialTheme.shapes.large,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    text = errorMessage,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FilledTonalButton(
+                                        onClick = onToggleTranslate,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Refresh,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Retry")
+                                    }
+                                    if (currentAudioSource == CallAudioSourceOption.VOICE_DOWNLINK) {
+                                        FilledTonalButton(
+                                            onClick = onSwitchToVoiceCallAndRetry,
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                        ) {
+                                            Text("Try VOICE_CALL")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (!recordingError.isNullOrBlank() && recordingError != errorMessage) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Recording: $recordingError",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    if (captions.isEmpty()) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = when {
+                                    phase == ConnectionPhase.CONNECTING ->
+                                        "Preparing on-device Italian→English translator..."
+                                    isTranslating ->
+                                        "Listening to caller..."
+                                    else ->
+                                        "Tap Translate below to start caller-only English captions."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(captions, key = { it.id }) { entry ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    shape = MaterialTheme.shapes.large,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .animateItem(
+                                            fadeInSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                                            placementSpec = MaterialTheme.motionScheme.defaultSpatialSpec()
+                                        )
+                                ) {
+                                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                        if (showOriginalSpeech && entry.originalSpeech.isNotBlank()) {
+                                            Text(
+                                                text = entry.originalSpeech.trim(),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                        }
+                                        Text(
+                                            text = entry.translatedEnglish.ifBlank { "..." }.trim(),
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            AiReplySuggestionCard(
+                aiContextProfiles = aiContextProfiles,
+                activeProfileId = activeProfileId,
+                activeProfileTitle = activeProfileTitle,
+                suggestions = suggestions,
+                suggestionHistory = suggestionHistory,
+                isSuggesting = isSuggesting,
+                suggestionError = suggestionError,
+                suggestionSource = suggestionSource,
+                suggestionLanguage = suggestionLanguage,
+                suggestionTone = suggestionTone,
+                aiSuggestionsEnabled = aiSuggestionsEnabled,
+                expanded = aiCardExpanded,
+                onExpandedChange = { aiCardExpanded = it },
+                isTranslating = isTranslating,
+                canSuggest = aiSuggestionsEnabled,
+                onSelectAiContextProfile = onSelectAiContextProfile,
+                onSelectAiSuggestionTone = onSelectAiSuggestionTone,
+                onRequestSuggestion = onRequestSuggestion,
+                onToggleAiSuggestions = onToggleAiSuggestions,
+                modifier = if (aiSuggestionsEnabled && aiCardExpanded) {
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .heightIn(min = 130.dp)
+                } else {
+                    Modifier.fillMaxWidth()
+                }
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            ActiveCallControlDock(
+                isMuted = call?.isMuted == true,
+                isTranslating = isTranslating,
+                isRecording = isRecording,
+                isSpeakerOn = call?.isSpeakerOn == true,
+                onToggleMute = onToggleMute,
+                onToggleTranslate = onToggleTranslate,
+                onToggleRecord = onToggleRecord,
+                onToggleSpeaker = onToggleSpeaker,
+                onHangup = onHangup
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun IncomingCallContent(
+    call: ActiveCallState,
+    autoStartTranslation: Boolean,
+    aiContextProfiles: List<AiContextProfile>,
+    activeProfileId: String,
+    activeProfileTitle: String,
+    aiSuggestionsEnabled: Boolean,
+    suggestionTone: AiSuggestionTone,
+    onSelectAiContextProfile: (String) -> Unit,
+    onSelectAiSuggestionTone: (AiSuggestionTone) -> Unit,
+    onToggleAiSuggestions: (Boolean) -> Unit,
+    onDecline: () -> Unit,
+    onAnswer: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val displayName = call.callerName?.takeIf { it.isNotBlank() } ?: call.phoneNumber
+    val secondaryNumber = call.phoneNumber.takeIf {
+        !call.callerName.isNullOrBlank() && it.isNotBlank() && it != call.callerName
+    }
+    val initials = remember(call.callerName) {
+        call.callerName
+            ?.trim()
+            ?.split(Regex("\\s+"))
+            ?.filter { it.isNotEmpty() }
+            ?.take(2)
+            ?.mapNotNull { it.firstOrNull()?.uppercaseChar() }
+            ?.joinToString("")
+            .orEmpty()
+    }
+
+    val infiniteTransition = rememberInfiniteTransition(label = "incoming_ring_pulse")
+    val pulseScale by infiniteTransition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 1.32f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1500),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "pulse_scale"
+    )
+    val pulseAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.36f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1500),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "pulse_alpha"
+    )
+
+    Column(
+        modifier = modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Top Incoming Status Pill
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(50)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF22C55E))
+                )
+                Text(
+                    text = if (autoStartTranslation) {
+                        "Incoming call · Auto-translate ready"
+                    } else {
+                        "Incoming call"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+
+        // Centered Hero Caller Identity
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.size(144.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(104.dp)
+                        .graphicsLayer {
+                            scaleX = pulseScale
+                            scaleY = pulseScale
+                            alpha = pulseAlpha
+                        }
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary)
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    tonalElevation = 4.dp,
+                    modifier = Modifier.size(104.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                        if (initials.isNotEmpty()) {
+                            Text(
+                                text = initials,
+                                style = MaterialTheme.typography.displaySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Person,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(48.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(22.dp))
+
+            Text(
+                text = displayName,
+                style = MaterialTheme.typography.displaySmallEmphasized,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onBackground,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            if (secondaryNumber != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = secondaryNumber,
+                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        // Pre-answer AI Notes, Tone & AI Reply toggle bar
+        RingingAiContextBar(
+            aiContextProfiles = aiContextProfiles,
+            activeProfileId = activeProfileId,
+            activeProfileTitle = activeProfileTitle,
+            aiSuggestionsEnabled = aiSuggestionsEnabled,
+            suggestionTone = suggestionTone,
+            onSelectAiContextProfile = onSelectAiContextProfile,
+            onSelectAiSuggestionTone = onSelectAiSuggestionTone,
+            onToggleAiSuggestions = onToggleAiSuggestions
+        )
+
+        Spacer(modifier = Modifier.height(28.dp))
+
+        // Intuitive Decline (Left) & Answer (Right) Action Dock
+        RingingActionDock(
+            onDecline = onDecline,
+            onAnswer = onAnswer
+        )
+
+        Spacer(modifier = Modifier.height(20.dp))
+    }
+}
+
+@Composable
+private fun RingingActionDock(
+    onDecline: () -> Unit,
+    onAnswer: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IncomingCallCircleAction(
+            label = "Decline",
+            icon = Icons.Default.CallEnd,
+            containerColor = Color(0xFFDC2626),
+            contentColor = Color.White,
+            pulseHighlight = false,
+            onClick = onDecline
+        )
+        IncomingCallCircleAction(
+            label = "Answer",
+            icon = Icons.Default.Call,
+            containerColor = Color(0xFF16A34A),
+            contentColor = Color.White,
+            pulseHighlight = true,
+            onClick = onAnswer
+        )
+    }
+}
+
+@Composable
+private fun IncomingCallCircleAction(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    containerColor: Color,
+    contentColor: Color,
+    pulseHighlight: Boolean,
+    onClick: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val corner by animateDpAsState(
+        targetValue = if (pressed) 22.dp else 40.dp,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "incoming_circle_corner"
+    )
+    val buttonScale = if (pressed) 0.94f else 1f
+
+    val pulseScale: Float
+    val pulseAlpha: Float
+    if (pulseHighlight) {
+        val infiniteTransition = rememberInfiniteTransition(label = "answer_pulse")
+        pulseScale = infiniteTransition.animateFloat(
+            initialValue = 1.0f,
+            targetValue = 1.24f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1200),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "answer_pulse_scale"
+        ).value
+        pulseAlpha = infiniteTransition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1200),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "answer_pulse_alpha"
+        ).value
+    } else {
+        pulseScale = 1f
+        pulseAlpha = 0f
+    }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(92.dp)
+        ) {
+            if (pulseHighlight) {
+                Box(
+                    modifier = Modifier
+                        .size(76.dp)
+                        .graphicsLayer {
+                            scaleX = pulseScale
+                            scaleY = pulseScale
+                            alpha = pulseAlpha
+                        }
+                        .clip(CircleShape)
+                        .background(containerColor)
+                )
+            }
+            Button(
+                onClick = onClick,
+                interactionSource = interaction,
+                shape = RoundedCornerShape(corner),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = containerColor,
+                    contentColor = contentColor
+                ),
+                contentPadding = PaddingValues(0.dp),
+                modifier = Modifier
+                    .size(76.dp)
+                    .graphicsLayer {
+                        scaleX = buttonScale
+                        scaleY = buttonScale
+                    }
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    modifier = Modifier.size(32.dp)
+                )
+            }
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onBackground
+        )
+    }
+}
+
+@Composable
+private fun ActiveCallControlDock(
+    isMuted: Boolean,
+    isTranslating: Boolean,
+    isRecording: Boolean,
+    isSpeakerOn: Boolean,
+    onToggleMute: () -> Unit,
+    onToggleTranslate: () -> Unit,
+    onToggleRecord: () -> Unit,
+    onToggleSpeaker: () -> Unit,
+    onHangup: () -> Unit
+) {
+    val muteInteraction = remember { MutableInteractionSource() }
+    val translateInteraction = remember { MutableInteractionSource() }
+    val recordInteraction = remember { MutableInteractionSource() }
+    val speakerInteraction = remember { MutableInteractionSource() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        ButtonGroup(
+            overflowIndicator = { menuState ->
+                ButtonGroupDefaults.OverflowIndicator(menuState = menuState)
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            customItem(
+                buttonGroupContent = {
+                    ToggleButton(
+                        checked = isMuted,
+                        onCheckedChange = { onToggleMute() },
+                        interactionSource = muteInteraction,
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .animateWidth(muteInteraction)
+                    ) {
+                        Icon(
+                            imageVector = if (isMuted) Icons.Default.MicOff else Icons.Default.Mic,
+                            contentDescription = "Mute",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Mute", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                },
+                menuContent = {
+                    DropdownMenuItem(text = { Text("Mute") }, onClick = onToggleMute)
+                }
+            )
+
+            customItem(
+                buttonGroupContent = {
+                    ToggleButton(
+                        checked = isTranslating,
+                        onCheckedChange = { onToggleTranslate() },
+                        interactionSource = translateInteraction,
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        colors = ToggleButtonDefaults.colors(
+                            checkedContainerColor = MaterialTheme.colorScheme.primary,
+                            checkedContentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .animateWidth(translateInteraction)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Translate,
+                            contentDescription = "Translate",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (isTranslating) "Live" else "Translate",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                },
+                menuContent = {
+                    DropdownMenuItem(text = { Text("Translate") }, onClick = onToggleTranslate)
+                }
+            )
+
+            customItem(
+                buttonGroupContent = {
+                    ToggleButton(
+                        checked = isRecording,
+                        onCheckedChange = { onToggleRecord() },
+                        interactionSource = recordInteraction,
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        colors = ToggleButtonDefaults.colors(
+                            checkedContainerColor = Color(0xFFDC2626),
+                            checkedContentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .animateWidth(recordInteraction)
+                    ) {
+                        Icon(
+                            imageVector = if (isRecording) Icons.Default.Stop else Icons.Default.FiberManualRecord,
+                            contentDescription = "Record",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (isRecording) "Stop" else "Rec",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                },
+                menuContent = {
+                    DropdownMenuItem(text = { Text("Record Call") }, onClick = onToggleRecord)
+                }
+            )
+
+            customItem(
+                buttonGroupContent = {
+                    ToggleButton(
+                        checked = isSpeakerOn,
+                        onCheckedChange = { onToggleSpeaker() },
+                        interactionSource = speakerInteraction,
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .animateWidth(speakerInteraction)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = "Speaker",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Spkr", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                },
+                menuContent = {
+                    DropdownMenuItem(text = { Text("Speaker") }, onClick = onToggleSpeaker)
+                }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        ExpressiveCallPillButton(
+            text = "End Call",
+            icon = Icons.Default.CallEnd,
+            containerColor = Color(0xFFDC2626),
+            contentColor = Color.White,
+            onClick = onHangup,
+            modifier = Modifier.fillMaxWidth(0.65f)
+        )
+    }
+}
+
+@Composable
+private fun ExpressiveCallPillButton(
+    text: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    containerColor: Color,
+    contentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val corner by animateDpAsState(
+        targetValue = if (pressed) 18.dp else 32.dp,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "call_pill_corner"
+    )
+
+    Button(
+        onClick = onClick,
+        interactionSource = interaction,
+        shape = RoundedCornerShape(corner),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = containerColor,
+            contentColor = contentColor
+        ),
+        contentPadding = PaddingValues(horizontal = 24.dp),
+        modifier = modifier.height(54.dp)
+    ) {
+        Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(22.dp))
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(text = text, style = MaterialTheme.typography.titleMediumEmphasized)
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun RingingAiContextBar(
+    aiContextProfiles: List<AiContextProfile>,
+    activeProfileId: String,
+    activeProfileTitle: String,
+    aiSuggestionsEnabled: Boolean,
+    suggestionTone: AiSuggestionTone,
+    onSelectAiContextProfile: (String) -> Unit,
+    onSelectAiSuggestionTone: (AiSuggestionTone) -> Unit,
+    onToggleAiSuggestions: (Boolean) -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 1.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.AutoAwesome,
+                    contentDescription = null,
+                    tint = if (aiSuggestionsEnabled) {
+                        MaterialTheme.colorScheme.secondary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "AI Reply",
+                    style = MaterialTheme.typography.labelLargeEmphasized,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    softWrap = false,
+                    maxLines = 1
+                )
+                AiContextAndToneDropdownChip(
+                    profiles = aiContextProfiles,
+                    activeProfileId = activeProfileId,
+                    activeProfileTitle = activeProfileTitle,
+                    selectedTone = suggestionTone,
+                    onSelectProfile = onSelectAiContextProfile,
+                    onSelectTone = onSelectAiSuggestionTone,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+            }
+            Surface(
+                onClick = { onToggleAiSuggestions(!aiSuggestionsEnabled) },
+                shape = RoundedCornerShape(50),
+                color = if (aiSuggestionsEnabled) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHighest
+                },
+                modifier = Modifier.height(32.dp)
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                ) {
+                    Text(
+                        text = if (aiSuggestionsEnabled) "On" else "Off",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (aiSuggestionsEnabled) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        softWrap = false,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiContextAndToneDropdownChip(
+    profiles: List<AiContextProfile>,
+    activeProfileId: String,
+    activeProfileTitle: String,
+    selectedTone: AiSuggestionTone,
+    onSelectProfile: (String) -> Unit,
+    onSelectTone: (AiSuggestionTone) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val chipText = "${activeProfileTitle.ifBlank { "Notes" }} · ${selectedTone.chipLabel}"
+
+    Box(modifier = modifier) {
+        Surface(
+            onClick = { expanded = true },
+            shape = RoundedCornerShape(50),
+            color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.2f),
+            modifier = Modifier.height(32.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier.padding(start = 10.dp, end = 8.dp)
+            ) {
+                Text(
+                    text = chipText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Icon(
+                    imageVector = Icons.Default.ExpandMore,
+                    contentDescription = "Select AI Notes and Tone",
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            if (profiles.isNotEmpty()) {
+                Text(
+                    text = "AI Notes",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+                profiles.forEach { profile ->
+                    val isSelected = profile.id == activeProfileId
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = profile.title,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        trailingIcon = if (isSelected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        } else null,
+                        onClick = {
+                            expanded = false
+                            onSelectProfile(profile.id)
+                        }
+                    )
+                }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+            }
+
+            Text(
+                text = "Reply Tone",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+            )
+            AiSuggestionTone.entries.forEach { tone ->
+                val isSelected = tone == selectedTone
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(
+                                text = tone.shortLabel,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = tone.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    },
+                    trailingIcon = if (isSelected) {
+                        {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    } else null,
+                    onClick = {
+                        expanded = false
+                        onSelectTone(tone)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun AiReplySuggestionCard(
+    aiContextProfiles: List<AiContextProfile>,
+    activeProfileId: String,
+    activeProfileTitle: String,
+    suggestions: List<ReplySuggestion>,
+    suggestionHistory: List<SuggestionTurnGroup>,
+    isSuggesting: Boolean,
+    suggestionError: String?,
+    suggestionSource: String?,
+    suggestionLanguage: AiSuggestionLanguage,
+    suggestionTone: AiSuggestionTone,
+    aiSuggestionsEnabled: Boolean,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    isTranslating: Boolean,
+    canSuggest: Boolean,
+    onSelectAiContextProfile: (String) -> Unit,
+    onSelectAiSuggestionTone: (AiSuggestionTone) -> Unit,
+    onRequestSuggestion: () -> Unit,
+    onToggleAiSuggestions: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val suggestionListState = rememberLazyListState()
+
+    val displayGroups = remember(suggestionHistory, suggestions) {
+        if (suggestionHistory.isNotEmpty()) {
+            suggestionHistory
+        } else if (suggestions.isNotEmpty()) {
+            listOf(
+                SuggestionTurnGroup(
+                    id = "latest",
+                    triggerPrompt = "Suggested reply",
+                    suggestions = suggestions
+                )
+            )
+        } else {
+            emptyList()
+        }
+    }
+
+    LaunchedEffect(
+        displayGroups.size,
+        displayGroups.lastOrNull()?.suggestions?.size,
+        expanded,
+        aiSuggestionsEnabled
+    ) {
+        if (aiSuggestionsEnabled && expanded && displayGroups.isNotEmpty()) {
+            suggestionListState.animateScrollToItem(displayGroups.lastIndex)
+        }
+    }
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
+        color = if (aiSuggestionsEnabled) {
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.38f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        tonalElevation = 2.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (aiSuggestionsEnabled && expanded) Modifier.fillMaxSize() else Modifier)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = null,
+                        tint = if (aiSuggestionsEnabled) {
+                            MaterialTheme.colorScheme.secondary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = if (aiSuggestionsEnabled) "AI Reply" else "AI Reply · Off",
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        color = if (aiSuggestionsEnabled) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        softWrap = false,
+                        maxLines = 1
+                    )
+                    AiContextAndToneDropdownChip(
+                        profiles = aiContextProfiles,
+                        activeProfileId = activeProfileId,
+                        activeProfileTitle = activeProfileTitle,
+                        selectedTone = suggestionTone,
+                        onSelectProfile = onSelectAiContextProfile,
+                        onSelectTone = onSelectAiSuggestionTone,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
+
+                if (aiSuggestionsEnabled) {
+                    Surface(
+                        onClick = onRequestSuggestion,
+                        enabled = canSuggest,
+                        shape = RoundedCornerShape(50),
+                        color = if (canSuggest) {
+                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.45f)
+                        },
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Generate reply suggestion",
+                                tint = if (canSuggest) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                },
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Suggest",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (canSuggest) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                },
+                                softWrap = false,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = { onToggleAiSuggestions(false) },
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        ) {
+                            Text(
+                                text = "On",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                softWrap = false,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = { onExpandedChange(!expanded) },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = if (expanded) "Collapse suggestions" else "Expand suggestions",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    Surface(
+                        onClick = {
+                            onExpandedChange(true)
+                            onToggleAiSuggestions(true)
+                        },
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        ) {
+                            Text(
+                                text = "Turn On",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                softWrap = false,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (aiSuggestionsEnabled && expanded) {
+                if (isSuggesting) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LoadingIndicator(modifier = Modifier.size(16.dp))
+                        Text(
+                            text = if (displayGroups.isEmpty()) "Thinking..." else "Updating...",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (!isSuggesting && suggestionError != null) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = suggestionError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                if (displayGroups.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = when {
+                                isSuggesting -> "Generating reply ideas..."
+                                isTranslating ->
+                                    "AI Reply is active — replies for each caller sentence appear here, or tap Suggest now."
+                                else ->
+                                    "AI Reply is active — tap Suggest now or turn on Live Translate."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        state = suggestionListState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(displayGroups, key = { it.id }) { group ->
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = if (group.triggerPrompt == "Call opening") {
+                                        "Call opening"
+                                    } else {
+                                        "Caller: \"${group.triggerPrompt}\""
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                group.suggestions.forEach { item ->
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            when (suggestionLanguage) {
+                                                AiSuggestionLanguage.BILINGUAL_IT_EN -> {
+                                                    Text(
+                                                        text = item.italian.ifBlank { item.english },
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    if (item.english.isNotBlank() && item.italian.isNotBlank()) {
+                                                        Text(
+                                                            text = item.english,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
+
+                                                AiSuggestionLanguage.ITALIAN_ONLY -> {
+                                                    Text(
+                                                        text = item.italian.ifBlank { item.english },
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                }
+
+                                                AiSuggestionLanguage.ENGLISH_ONLY -> {
+                                                    Text(
+                                                        text = item.english.ifBlank { item.italian },
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatDuration(totalSeconds: Long): String {
+    val minutes = totalSeconds / 60
+    val seconds = totalSeconds % 60
+    return "%02d:%02d".format(minutes, seconds)
+}
