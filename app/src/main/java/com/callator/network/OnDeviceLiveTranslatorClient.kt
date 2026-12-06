@@ -1,0 +1,903 @@
+package com.callator.network
+
+import android.os.ParcelFileDescriptor
+import com.callator.audio.CallRecorder
+import com.callator.audio.PcmAudioUtils
+import com.google.android.gms.tasks.Task
+import com.google.mlkit.common.model.DownloadConditions
+import com.google.mlkit.common.model.RemoteModelManager
+import com.google.mlkit.genai.common.DownloadStatus
+import com.google.mlkit.genai.common.FeatureStatus
+import com.google.mlkit.genai.common.audio.AudioSource
+import com.google.mlkit.genai.speechrecognition.SpeechRecognition
+import com.google.mlkit.genai.speechrecognition.SpeechRecognizer
+import com.google.mlkit.genai.speechrecognition.SpeechRecognizerOptions
+import com.google.mlkit.genai.speechrecognition.SpeechRecognizerRequest
+import com.google.mlkit.genai.speechrecognition.SpeechRecognizerResponse
+import com.google.mlkit.nl.translate.TranslateLanguage
+import com.google.mlkit.nl.translate.TranslateRemoteModel
+import com.google.mlkit.nl.translate.Translation
+import com.google.mlkit.nl.translate.Translator
+import com.google.mlkit.nl.translate.TranslatorOptions
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+sealed interface OnDeviceLocalStatus {
+    data object Checking : OnDeviceLocalStatus
+    data class Ready(
+        val asrModeLabel: String,
+        val translatorLabel: String
+    ) : OnDeviceLocalStatus
+
+    data class Downloadable(val summary: String) : OnDeviceLocalStatus
+    data class Downloading(
+        val summary: String,
+        val totalBytes: Long?,
+        val downloadedBytes: Long
+    ) : OnDeviceLocalStatus
+
+    data class Unavailable(val reason: String) : OnDeviceLocalStatus
+    data class Error(val message: String) : OnDeviceLocalStatus
+}
+
+/**
+ * Manages on-device speech recognition (ML Kit GenAI Speech Recognition) and
+ * offline text translation (ML Kit Translate IT->EN + Gemini Nano when available).
+ */
+class OnDeviceTranslationManager(
+    private val onDeviceSuggestionClient: OnDeviceReplySuggestionClient
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var prepareJob: Job? = null
+
+    private val _status = MutableStateFlow<OnDeviceLocalStatus>(OnDeviceLocalStatus.Checking)
+    val status: StateFlow<OnDeviceLocalStatus> = _status.asStateFlow()
+
+    @Volatile
+    private var cachedMlKitTranslator: Translator? = null
+
+    private data class ResolvedAsr(
+        val mode: Int,
+        val modeLabel: String,
+        val featureStatus: Int,
+        val recognizer: SpeechRecognizer
+    )
+
+    private fun getOrCreateMlKitTranslator(): Translator {
+        cachedMlKitTranslator?.let { return it }
+        return synchronized(this) {
+            cachedMlKitTranslator ?: Translation.getClient(
+                TranslatorOptions.Builder()
+                    .setSourceLanguage(TranslateLanguage.ITALIAN)
+                    .setTargetLanguage(TranslateLanguage.ENGLISH)
+                    .build()
+            ).also { cachedMlKitTranslator = it }
+        }
+    }
+
+    private fun buildSpeechRecognizer(mode: Int): SpeechRecognizer {
+        val options = SpeechRecognizerOptions.Builder().apply {
+            locale = Locale.ITALIAN
+            preferredMode = mode
+        }.build()
+        return SpeechRecognition.getClient(options)
+    }
+
+    private suspend fun probeAsr(): ResolvedAsr? {
+        val advanced = buildSpeechRecognizer(SpeechRecognizerOptions.Mode.MODE_ADVANCED)
+        val advStatus = runCatching { advanced.checkStatus() }.getOrDefault(FeatureStatus.UNAVAILABLE)
+        if (advStatus != FeatureStatus.UNAVAILABLE) {
+            return ResolvedAsr(
+                mode = SpeechRecognizerOptions.Mode.MODE_ADVANCED,
+                modeLabel = "Speech (Advanced)",
+                featureStatus = advStatus,
+                recognizer = advanced
+            )
+        }
+        runCatching { advanced.close() }
+
+        val basic = buildSpeechRecognizer(SpeechRecognizerOptions.Mode.MODE_BASIC)
+        val basicStatus = runCatching { basic.checkStatus() }.getOrDefault(FeatureStatus.UNAVAILABLE)
+        if (basicStatus != FeatureStatus.UNAVAILABLE) {
+            return ResolvedAsr(
+                mode = SpeechRecognizerOptions.Mode.MODE_BASIC,
+                modeLabel = "Speech (Basic)",
+                featureStatus = basicStatus,
+                recognizer = basic
+            )
+        }
+        runCatching { basic.close() }
+        return null
+    }
+
+    private suspend fun isMlKitModelsDownloaded(): Boolean {
+        return try {
+            val manager = RemoteModelManager.getInstance()
+            val itModel = TranslateRemoteModel.Builder(TranslateLanguage.ITALIAN).build()
+            val enModel = TranslateRemoteModel.Builder(TranslateLanguage.ENGLISH).build()
+            manager.isModelDownloaded(itModel).awaitResult() &&
+                manager.isModelDownloaded(enModel).awaitResult()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun refreshStatusAsync(force: Boolean = false) {
+        if (force) {
+            prepareJob?.cancel()
+            prepareJob = null
+        }
+        scope.launch { refreshStatus(ignoreActivePrepareJob = force) }
+    }
+
+    suspend fun refreshStatus(
+        ignoreActivePrepareJob: Boolean = false
+    ): OnDeviceLocalStatus = withContext(Dispatchers.IO) {
+        if (!ignoreActivePrepareJob && prepareJob?.isActive == true) {
+            return@withContext _status.value
+        }
+        _status.value = OnDeviceLocalStatus.Checking
+
+        val resolved = try {
+            val asr = probeAsr()
+            val asrStatus = asr?.featureStatus ?: FeatureStatus.UNAVAILABLE
+            val asrLabel = asr?.modeLabel ?: "Speech"
+            runCatching { asr?.recognizer?.close() }
+
+            val translateDownloaded = isMlKitModelsDownloaded()
+            val nanoReady = onDeviceSuggestionClient.isAvailableNow()
+
+            when {
+                asr == null -> OnDeviceLocalStatus.Unavailable(
+                    "On-device speech recognition is unavailable on this device (requires Google Speech Services / AICore)."
+                )
+
+                asrStatus == FeatureStatus.DOWNLOADING -> OnDeviceLocalStatus.Downloading(
+                    summary = "Downloading on-device Italian speech model...",
+                    totalBytes = null,
+                    downloadedBytes = 0L
+                )
+
+                asrStatus == FeatureStatus.DOWNLOADABLE || !translateDownloaded -> {
+                    val missing = buildList {
+                        if (asrStatus == FeatureStatus.DOWNLOADABLE) add("Italian Speech ($asrLabel)")
+                        if (!translateDownloaded) add("Offline IT→EN pack (~30 MB)")
+                    }.joinToString(" + ")
+                    OnDeviceLocalStatus.Downloadable("Ready to download: $missing")
+                }
+
+                asrStatus == FeatureStatus.AVAILABLE -> {
+                    val translatorLabel = if (nanoReady) {
+                        "ML Kit IT→EN + Gemini Nano"
+                    } else {
+                        "ML Kit IT→EN"
+                    }
+                    OnDeviceLocalStatus.Ready(
+                        asrModeLabel = asrLabel,
+                        translatorLabel = translatorLabel
+                    )
+                }
+
+                else -> OnDeviceLocalStatus.Unavailable(
+                    "On-device speech recognition is currently unavailable."
+                )
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            OnDeviceLocalStatus.Error(t.message ?: "Unable to check on-device models")
+        }
+
+        _status.value = resolved
+        resolved
+    }
+
+    fun prepareModelsAsync(forceRestart: Boolean = false) {
+        if (prepareJob?.isActive == true) {
+            if (!forceRestart) return
+            prepareJob?.cancel()
+        }
+        prepareJob = scope.launch { prepareModels() }
+    }
+
+    suspend fun prepareModels(): OnDeviceLocalStatus = withContext(Dispatchers.IO) {
+        try {
+            val asr = probeAsr()
+            if (asr == null) {
+                val unavailable = OnDeviceLocalStatus.Unavailable(
+                    "On-device speech recognition is unavailable on this device."
+                )
+                _status.value = unavailable
+                return@withContext unavailable
+            }
+
+            var asrDeferred = false
+            try {
+                if (asr.featureStatus == FeatureStatus.DOWNLOADABLE) {
+                    var totalBytes: Long? = null
+                    _status.value = OnDeviceLocalStatus.Downloading(
+                        summary = "Downloading ${asr.modeLabel} (Italian)...",
+                        totalBytes = null,
+                        downloadedBytes = 0L
+                    )
+                    asr.recognizer.download().collect { dl ->
+                        when (dl) {
+                            is DownloadStatus.DownloadStarted -> {
+                                totalBytes = dl.bytesToDownload
+                                _status.value = OnDeviceLocalStatus.Downloading(
+                                    summary = "Downloading ${asr.modeLabel} (Italian)...",
+                                    totalBytes = totalBytes,
+                                    downloadedBytes = 0L
+                                )
+                            }
+
+                            is DownloadStatus.DownloadProgress -> {
+                                _status.value = OnDeviceLocalStatus.Downloading(
+                                    summary = "Downloading ${asr.modeLabel} (Italian)...",
+                                    totalBytes = totalBytes,
+                                    downloadedBytes = dl.totalBytesDownloaded
+                                )
+                            }
+
+                            DownloadStatus.DownloadCompleted -> Unit
+                            is DownloadStatus.DownloadFailed -> {
+                                throw dl.e
+                            }
+                        }
+                    }
+                    val postAsrStatus = runCatching { asr.recognizer.checkStatus() }
+                        .getOrDefault(FeatureStatus.UNAVAILABLE)
+                    if (postAsrStatus == FeatureStatus.DOWNLOADABLE) {
+                        asrDeferred = true
+                    }
+                }
+            } finally {
+                runCatching { asr.recognizer.close() }
+            }
+
+            if (!isMlKitModelsDownloaded()) {
+                _status.value = OnDeviceLocalStatus.Downloading(
+                    summary = "Downloading offline IT→EN translation pack...",
+                    totalBytes = null,
+                    downloadedBytes = 0L
+                )
+                getOrCreateMlKitTranslator()
+                    .downloadModelIfNeeded(DownloadConditions.Builder().build())
+                    .awaitResult()
+            }
+
+            if (asrDeferred) {
+                val deferredErr = OnDeviceLocalStatus.Error(
+                    "Speech model download was deferred by system services. Check network/Wi-Fi and tap Refresh."
+                )
+                _status.value = deferredErr
+                deferredErr
+            } else {
+                refreshStatus(ignoreActivePrepareJob = true)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            val err = OnDeviceLocalStatus.Error(t.message ?: "Failed to prepare offline models")
+            _status.value = err
+            err
+        }
+    }
+
+    internal suspend fun acquireReadyRecognizer(): Result<Pair<SpeechRecognizer, String>> {
+        val asr = probeAsr()
+            ?: return Result.failure(
+                IllegalStateException("On-device speech recognition is unavailable on this device.")
+            )
+        if (asr.featureStatus == FeatureStatus.AVAILABLE) {
+            return Result.success(asr.recognizer to asr.modeLabel)
+        }
+        if (asr.featureStatus == FeatureStatus.DOWNLOADABLE) {
+            return try {
+                asr.recognizer.download().collect { dl ->
+                    if (dl is DownloadStatus.DownloadFailed) throw dl.e
+                }
+                if (asr.recognizer.checkStatus() == FeatureStatus.AVAILABLE) {
+                    Result.success(asr.recognizer to asr.modeLabel)
+                } else {
+                    runCatching { asr.recognizer.close() }
+                    Result.failure(
+                        IllegalStateException("On-device speech model download deferred. Open Settings → Live Translation to finish.")
+                    )
+                }
+            } catch (ce: CancellationException) {
+                runCatching { asr.recognizer.close() }
+                throw ce
+            } catch (t: Throwable) {
+                runCatching { asr.recognizer.close() }
+                Result.failure(t)
+            }
+        }
+        runCatching { asr.recognizer.close() }
+        return Result.failure(
+            IllegalStateException("On-device speech model is currently downloading. Try again in a moment.")
+        )
+    }
+
+    internal suspend fun ensureTranslatorReady(): Result<Unit> {
+        val mlkitOk = try {
+            if (!isMlKitModelsDownloaded()) {
+                getOrCreateMlKitTranslator()
+                    .downloadModelIfNeeded(DownloadConditions.Builder().build())
+                    .awaitResult()
+            }
+            true
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            false
+        }
+
+        if (mlkitOk || onDeviceSuggestionClient.isAvailableNow()) {
+            return Result.success(Unit)
+        }
+        return Result.failure(
+            IllegalStateException("Offline IT→EN translation model isn't ready. Open Settings → Live Translation to download it.")
+        )
+    }
+
+    internal suspend fun translatePartialToEnglish(
+        italianText: String,
+        contextNote: String = ""
+    ): String {
+        val trimmed = italianText.trim()
+        if (trimmed.isEmpty()) return ""
+
+        return try {
+            getOrCreateMlKitTranslator().translate(trimmed).awaitResult().trim()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            if (contextNote.isNotBlank()) {
+                onDeviceSuggestionClient.translateToEnglish(trimmed, contextNote).orEmpty()
+            } else {
+                ""
+            }
+        }
+    }
+
+    internal suspend fun translateToEnglish(
+        italianText: String,
+        contextNote: String,
+        preferNanoContext: Boolean = false
+    ): String {
+        val trimmed = italianText.trim()
+        if (trimmed.isEmpty()) return ""
+
+        if (preferNanoContext && contextNote.isNotBlank()) {
+            val nanoResult = onDeviceSuggestionClient.translateToEnglish(trimmed, contextNote)
+            if (!nanoResult.isNullOrBlank()) {
+                return nanoResult
+            }
+        }
+
+        // Fast path: run offline ML Kit IT->EN (~15-35ms) immediately so turn completion
+        // and AI Reply Suggestions never stall waiting on a separate Gemini Nano inference.
+        return try {
+            val fast = getOrCreateMlKitTranslator().translate(trimmed).awaitResult().trim()
+            if (fast.isNotBlank()) {
+                fast
+            } else if (contextNote.isNotBlank()) {
+                onDeviceSuggestionClient.translateToEnglish(trimmed, contextNote).orEmpty()
+            } else {
+                ""
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            onDeviceSuggestionClient.translateToEnglish(trimmed, contextNote)
+                ?: throw t
+        }
+    }
+
+    fun warmupAsync() {
+        scope.launch {
+            runCatching {
+                if (isMlKitModelsDownloaded()) {
+                    // Warm up native ML Kit IT->EN dictionary in background.
+                    getOrCreateMlKitTranslator().translate("ciao").awaitResult()
+                }
+            }
+        }
+    }
+
+    fun createLiveTranslator(preferNanoContext: Boolean = false): LiveCallTranslator =
+        OnDeviceLiveTranslatorClient(this, preferNanoContext)
+}
+
+/**
+ * Fully offline live call translator combining ML Kit GenAI Speech Recognition
+ * (fed directly from Shizuku 16kHz PCM via ParcelFileDescriptor pipe) with
+ * local ML Kit / Gemini Nano Italian->English translation.
+ */
+class OnDeviceLiveTranslatorClient(
+    private val manager: OnDeviceTranslationManager,
+    private val preferNanoContext: Boolean = false
+) : LiveCallTranslator {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val sessionLock = Any()
+
+    private val preRollBuffer = ArrayDeque<ByteArray>()
+    private var preRollBytes = 0
+
+    private var activeWriteChannel: Channel<ByteArray>? = null
+    private var activeSilenceMs = 0L
+    private var activeSessionMs = 0L
+    private var activeAsrSessionJob: Job? = null
+
+    private data class FinalUtterance(
+        val segmentSeq: Long,
+        val segmentId: String,
+        val italianText: String
+    )
+
+    private data class PendingPartial(
+        val segmentSeq: Long,
+        val segmentId: String,
+        val italianText: String
+    )
+
+    private var translationChannel: Channel<FinalUtterance>? = null
+    private var wakeSignal: Channel<Unit>? = null
+    private val latestPendingPartial = AtomicReference<PendingPartial?>(null)
+    private val utteranceCounter = AtomicLong(0L)
+    private val finalizedSeq = AtomicLong(0L)
+
+    private var translationJob: Job? = null
+    private var setupJob: Job? = null
+    private var recognizer: SpeechRecognizer? = null
+    private var recognizerLabel: String = "Speech"
+
+    private val isConnected = AtomicBoolean(false)
+    private val isReady = AtomicBoolean(false)
+
+    @Volatile
+    private var listener: TranslatorListener? = null
+
+    @Volatile
+    private var activeContextNote: String = ""
+
+    override fun connect(
+        targetLanguageCode: String,
+        contextNote: String,
+        listener: TranslatorListener
+    ) {
+        disconnect()
+        this.listener = listener
+        this.activeContextNote = contextNote
+        isConnected.set(true)
+        isReady.set(false)
+        listener.onPhaseChanged(ConnectionPhase.CONNECTING)
+
+        val transChannel = Channel<FinalUtterance>(
+            capacity = MAX_PENDING_TRANSLATIONS,
+            onBufferOverflow = BufferOverflow.DROP_OLDEST
+        )
+        val signal = Channel<Unit>(capacity = Channel.CONFLATED)
+        translationChannel = transChannel
+        wakeSignal = signal
+        latestPendingPartial.set(null)
+        finalizedSeq.set(0L)
+
+        translationJob = scope.launch {
+            var lastPartialSeq = -1L
+            var lastPartialText = ""
+            try {
+                while (isConnected.get()) {
+                    val nextFinal = transChannel.tryReceive().getOrNull()
+                    if (nextFinal != null) {
+                        val english = try {
+                            manager.translateToEnglish(
+                                italianText = nextFinal.italianText,
+                                contextNote = activeContextNote,
+                                preferNanoContext = preferNanoContext
+                            )
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {
+                            ""
+                        }
+                        if (!isConnected.get()) break
+                        this@OnDeviceLiveTranslatorClient.listener?.onSegmentUpdate(
+                            segmentId = nextFinal.segmentId,
+                            originalSpeech = nextFinal.italianText,
+                            translatedEnglish = english.ifBlank { null },
+                            isTurnComplete = true
+                        )
+                        continue
+                    }
+
+                    val pending = latestPendingPartial.getAndSet(null)
+                    if (pending != null &&
+                        pending.segmentSeq > finalizedSeq.get() &&
+                        (pending.segmentSeq != lastPartialSeq || pending.italianText != lastPartialText)
+                    ) {
+                        lastPartialSeq = pending.segmentSeq
+                        lastPartialText = pending.italianText
+                        val partialEnglish = try {
+                            manager.translatePartialToEnglish(pending.italianText, activeContextNote)
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {
+                            ""
+                        }
+                        if (isConnected.get() &&
+                            partialEnglish.isNotBlank() &&
+                            pending.segmentSeq > finalizedSeq.get()
+                        ) {
+                            this@OnDeviceLiveTranslatorClient.listener?.onSegmentUpdate(
+                                segmentId = pending.segmentId,
+                                translatedEnglish = partialEnglish,
+                                isTurnComplete = false
+                            )
+                        }
+                        continue
+                    }
+
+                    signal.receive()
+                }
+            } catch (_: CancellationException) {
+                // Expected on disconnect
+            } catch (_: Throwable) {
+                // Channel closed on disconnect
+            }
+        }
+
+        setupJob = scope.launch {
+            try {
+                val recognizerResult = manager.acquireReadyRecognizer()
+                if (recognizerResult.isFailure) {
+                    val err = recognizerResult.exceptionOrNull()?.message
+                        ?: "On-device speech recognition unavailable"
+                    if (isConnected.compareAndSet(true, false)) {
+                        this@OnDeviceLiveTranslatorClient.listener
+                            ?.onPhaseChanged(ConnectionPhase.ERROR, err)
+                    }
+                    return@launch
+                }
+
+                val (readyRecognizer, label) = recognizerResult.getOrThrow()
+                if (!isConnected.get()) {
+                    runCatching { readyRecognizer.close() }
+                    return@launch
+                }
+
+                val translatorResult = manager.ensureTranslatorReady()
+                if (translatorResult.isFailure) {
+                    runCatching { readyRecognizer.close() }
+                    val err = translatorResult.exceptionOrNull()?.message
+                        ?: "Offline translation model unavailable"
+                    if (isConnected.compareAndSet(true, false)) {
+                        this@OnDeviceLiveTranslatorClient.listener
+                            ?.onPhaseChanged(ConnectionPhase.ERROR, err)
+                    }
+                    return@launch
+                }
+
+                if (!isConnected.get()) {
+                    runCatching { readyRecognizer.close() }
+                    return@launch
+                }
+
+                recognizer = readyRecognizer
+                recognizerLabel = label
+                isReady.set(true)
+                this@OnDeviceLiveTranslatorClient.listener?.onPhaseChanged(ConnectionPhase.READY)
+            } catch (_: CancellationException) {
+                // Expected on disconnect
+            } catch (t: Throwable) {
+                if (isConnected.compareAndSet(true, false)) {
+                    this@OnDeviceLiveTranslatorClient.listener?.onPhaseChanged(
+                        ConnectionPhase.ERROR,
+                        t.message ?: "Failed to initialize on-device translator"
+                    )
+                }
+            }
+        }
+    }
+
+    override fun sendPcm16kChunk(pcmBytes: ByteArray) {
+        if (!isConnected.get() || !isReady.get() || pcmBytes.isEmpty()) return
+        val chunkDurationMs = (pcmBytes.size * 1000L) / BYTES_PER_SECOND
+        if (chunkDurationMs <= 0L) return
+
+        val rms = PcmAudioUtils.computePcm16Rms(pcmBytes)
+        val isVoiced = rms >= SPEECH_RMS_THRESHOLD
+
+        var channelToStart: Channel<ByteArray>? = null
+        var preRollSnapshot: List<ByteArray> = emptyList()
+        var channelToClose: Channel<ByteArray>? = null
+
+        synchronized(sessionLock) {
+            if (!isConnected.get() || !isReady.get()) return
+            val existingChannel = activeWriteChannel
+            if (existingChannel == null) {
+                if (isVoiced) {
+                    val newChannel = Channel<ByteArray>(
+                        capacity = MAX_AUDIO_CHUNKS,
+                        onBufferOverflow = BufferOverflow.DROP_OLDEST
+                    )
+                    activeWriteChannel = newChannel
+                    activeSilenceMs = 0L
+                    activeSessionMs = chunkDurationMs
+                    preRollSnapshot = preRollBuffer.toList()
+                    preRollBuffer.clear()
+                    preRollBytes = 0
+                    channelToStart = newChannel
+                } else {
+                    appendPreRollLocked(pcmBytes)
+                }
+            } else {
+                existingChannel.trySend(pcmBytes)
+                activeSessionMs += chunkDurationMs
+                if (isVoiced) {
+                    activeSilenceMs = 0L
+                } else {
+                    activeSilenceMs += chunkDurationMs
+                }
+
+                if (activeSilenceMs >= SESSION_SILENCE_CLOSE_MS ||
+                    activeSessionMs >= MAX_SESSION_MS
+                ) {
+                    activeWriteChannel = null
+                    activeSilenceMs = 0L
+                    activeSessionMs = 0L
+                    channelToClose = existingChannel
+                }
+            }
+        }
+
+        channelToStart?.let { newChannel ->
+            startAsrPipeSession(newChannel, preRollSnapshot, pcmBytes)
+        }
+        channelToClose?.close()
+    }
+
+    private fun startAsrPipeSession(
+        writeChannel: Channel<ByteArray>,
+        preRoll: List<ByteArray>,
+        firstChunk: ByteArray
+    ) {
+        val activeRecognizer = recognizer ?: run {
+            writeChannel.close()
+            synchronized(sessionLock) {
+                if (activeWriteChannel === writeChannel) {
+                    activeWriteChannel = null
+                }
+            }
+            return
+        }
+
+        val pipe = try {
+            ParcelFileDescriptor.createPipe()
+        } catch (t: Throwable) {
+            writeChannel.close()
+            synchronized(sessionLock) {
+                if (activeWriteChannel === writeChannel) {
+                    activeWriteChannel = null
+                }
+            }
+            if (isConnected.compareAndSet(true, false)) {
+                listener?.onPhaseChanged(ConnectionPhase.ERROR, t.message ?: "Failed to create audio pipe")
+            }
+            return
+        }
+
+        val readPipe = pipe[0]
+        val writePipe = pipe[1]
+
+        val writerJob = scope.launch {
+            try {
+                ParcelFileDescriptor.AutoCloseOutputStream(writePipe).use { out ->
+                    for (pre in preRoll) {
+                        out.write(pre)
+                    }
+                    out.write(firstChunk)
+                    for (chunk in writeChannel) {
+                        out.write(chunk)
+                    }
+                }
+            } catch (_: IOException) {
+                // Pipe closed by recognizer or disconnect
+            } finally {
+                writeChannel.close()
+                runCatching { writePipe.close() }
+            }
+        }
+
+        val previousSessionJob = activeAsrSessionJob
+        activeAsrSessionJob = scope.launch {
+            var currentSeq = utteranceCounter.incrementAndGet()
+            var currentSegmentId = "local-$currentSeq"
+            var pendingPartial = ""
+            try {
+                previousSessionJob?.join()
+                if (!isConnected.get()) return@launch
+                val request = SpeechRecognizerRequest.Builder().apply {
+                    audioSource = AudioSource.fromPfd(readPipe, AudioSource.Mode.STREAMING)
+                }.build()
+
+                fun submitFinalUtterance(finalText: String) {
+                    val seqToFinalize = currentSeq
+                    val segmentToFinalize = currentSegmentId
+                    markSeqFinalized(seqToFinalize)
+                    listener?.onSegmentUpdate(
+                        segmentId = segmentToFinalize,
+                        originalSpeech = finalText,
+                        isTurnComplete = false
+                    )
+                    translationChannel?.trySend(
+                        FinalUtterance(
+                            segmentSeq = seqToFinalize,
+                            segmentId = segmentToFinalize,
+                            italianText = finalText
+                        )
+                    )
+                    wakeSignal?.trySend(Unit)
+                    pendingPartial = ""
+                    currentSeq = utteranceCounter.incrementAndGet()
+                    currentSegmentId = "local-$currentSeq"
+                }
+
+                activeRecognizer.startRecognition(request).collect { response ->
+                    if (!isConnected.get()) return@collect
+                    when (response) {
+                        is SpeechRecognizerResponse.PartialTextResponse -> {
+                            val text = response.text.trim()
+                            if (text.isNotEmpty() && text != pendingPartial) {
+                                pendingPartial = text
+                                listener?.onSegmentUpdate(
+                                    segmentId = currentSegmentId,
+                                    originalSpeech = text,
+                                    isTurnComplete = false
+                                )
+                                if (currentSeq > finalizedSeq.get()) {
+                                    latestPendingPartial.set(
+                                        PendingPartial(
+                                            segmentSeq = currentSeq,
+                                            segmentId = currentSegmentId,
+                                            italianText = text
+                                        )
+                                    )
+                                    wakeSignal?.trySend(Unit)
+                                }
+                            }
+                        }
+
+                        is SpeechRecognizerResponse.FinalTextResponse -> {
+                            val text = response.text.trim()
+                            if (text.isNotEmpty()) {
+                                submitFinalUtterance(text)
+                            }
+                        }
+
+                        is SpeechRecognizerResponse.ErrorResponse -> {
+                            // Silence/timeout in a turn pipe can simply reset for the next utterance.
+                        }
+
+                        SpeechRecognizerResponse.CompletedResponse -> {
+                            if (pendingPartial.isNotBlank()) {
+                                submitFinalUtterance(pendingPartial)
+                            }
+                        }
+                    }
+                }
+
+                if (isConnected.get() && pendingPartial.isNotBlank()) {
+                    submitFinalUtterance(pendingPartial)
+                }
+            } catch (_: CancellationException) {
+                // Expected on disconnect
+            } finally {
+                synchronized(sessionLock) {
+                    if (activeWriteChannel === writeChannel) {
+                        activeWriteChannel = null
+                        activeSilenceMs = 0L
+                        activeSessionMs = 0L
+                    }
+                }
+                writeChannel.close()
+                writerJob.cancel()
+                runCatching { readPipe.close() }
+            }
+        }
+    }
+
+    override fun disconnect() {
+        isConnected.set(false)
+        isReady.set(false)
+        setupJob?.cancel()
+        setupJob = null
+        synchronized(sessionLock) {
+            activeWriteChannel?.close()
+            activeWriteChannel = null
+            preRollBuffer.clear()
+            preRollBytes = 0
+            activeSilenceMs = 0L
+            activeSessionMs = 0L
+        }
+        activeAsrSessionJob?.cancel()
+        activeAsrSessionJob = null
+        latestPendingPartial.set(null)
+        wakeSignal?.close()
+        wakeSignal = null
+        translationChannel?.close()
+        translationChannel = null
+        translationJob?.cancel()
+        translationJob = null
+        val rec = recognizer
+        recognizer = null
+        listener = null
+        if (rec != null) {
+            scope.launch {
+                runCatching { rec.stopRecognition() }
+                runCatching { rec.close() }
+            }
+        }
+    }
+
+    private fun markSeqFinalized(seq: Long) {
+        finalizedSeq.updateAndGet { current -> maxOf(current, seq) }
+        latestPendingPartial.updateAndGet { current ->
+            if (current != null && current.segmentSeq <= seq) null else current
+        }
+    }
+
+    private fun appendPreRollLocked(chunk: ByteArray) {
+        preRollBuffer.addLast(chunk)
+        preRollBytes += chunk.size
+        while (preRollBytes > PRE_ROLL_MAX_BYTES && preRollBuffer.isNotEmpty()) {
+            val removed = preRollBuffer.removeFirst()
+            preRollBytes -= removed.size
+        }
+    }
+
+    private companion object {
+        const val SAMPLE_RATE_HZ = CallRecorder.SAMPLE_RATE_HZ
+        const val BYTES_PER_SECOND = SAMPLE_RATE_HZ * 2
+        const val PRE_ROLL_MAX_BYTES = (BYTES_PER_SECOND * 350) / 1000
+        const val SPEECH_RMS_THRESHOLD = 260.0
+        const val SESSION_SILENCE_CLOSE_MS = 850L
+        const val MAX_SESSION_MS = 25_000L
+        const val MAX_AUDIO_CHUNKS = 256
+        const val MAX_PENDING_TRANSLATIONS = 16
+    }
+}
+
+private suspend fun <T> Task<T>.awaitResult(): T = suspendCancellableCoroutine { continuation ->
+    addOnSuccessListener { result ->
+        if (continuation.isActive) continuation.resume(result)
+    }
+    addOnFailureListener { e ->
+        if (continuation.isActive) continuation.resumeWithException(e)
+    }
+    addOnCanceledListener {
+        if (continuation.isActive) continuation.cancel()
+    }
+}

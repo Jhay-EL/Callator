@@ -1,0 +1,268 @@
+package com.callator.network
+
+import com.callator.data.AiSuggestionLanguage
+import com.callator.data.AiSuggestionTone
+import com.google.mlkit.genai.common.FeatureStatus
+import com.google.mlkit.genai.prompt.CachedContext
+import com.google.mlkit.genai.prompt.Caches
+import com.google.mlkit.genai.prompt.Candidate
+import com.google.mlkit.genai.prompt.CreateCachedContextRequest
+import com.google.mlkit.genai.prompt.GenerateContentRequest
+import com.google.mlkit.genai.prompt.GenerateContentResponse
+import com.google.mlkit.genai.prompt.GenerativeModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.lang.reflect.Proxy
+import java.util.concurrent.CopyOnWriteArrayList
+
+class OnDeviceReplySuggestionClientTest {
+
+    @Test
+    fun parseFallbackLinesExtractsNonEmptySpokenOptions() {
+        val raw = """
+            - Abito a Milano e lavoro come sviluppatore Android.
+            - Ho cinque anni di esperienza con Kotlin e Jetpack Compose.
+            - Extra line that should be capped
+        """.trimIndent()
+
+        val parsed = OnDeviceReplySuggestionClient.parseFallbackLines(raw)
+        assertEquals(2, parsed.size)
+        assertEquals("Abito a Milano e lavoro come sviluppatore Android.", parsed[0].italian)
+        assertEquals("", parsed[0].english)
+        assertEquals("Ho cinque anni di esperienza con Kotlin e Jetpack Compose.", parsed[1].italian)
+    }
+
+    @Test
+    fun sharedModelTextParserHandlesPlainJsonAndRejectsEmptyInput() {
+        val parsed = ReplyPromptSupport.parseSuggestionsFromModelText(
+            """
+            Here is your JSON:
+            ```json
+            {"suggestions":[{"italian":"Mi chiamo Marco.","english":"My name is Marco."}]}
+            ```
+            """.trimIndent()
+        )
+        assertEquals(1, parsed.size)
+        assertEquals("Mi chiamo Marco.", parsed[0].italian)
+        assertEquals("My name is Marco.", parsed[0].english)
+
+        assertTrue(ReplyPromptSupport.parseSuggestionsFromModelText("   ").isEmpty())
+    }
+
+    @Test
+    fun generateSuggestionsRequiresNonBlankNotepad() = runTest {
+        val client = OnDeviceReplySuggestionClient()
+        val result = client.generateSuggestions(
+            userNotepad = "   ",
+            recentTurns = emptyList(),
+            latestTurn = TranscriptTurnInput("Come si chiama?", "What is your name?")
+        )
+        assertTrue(result is SuggestionResult.Error)
+    }
+
+    @Test
+    fun translateToEnglishReturnsEmptyForBlankInput() = runTest {
+        val client = OnDeviceReplySuggestionClient()
+        assertEquals("", client.translateToEnglish("   "))
+    }
+
+    @Test
+    fun buildCacheablePrefixSeparatesSystemInstructionWhenSupported() {
+        val notepad = "Name: Marco\nCity: Milan"
+        val system = "System rules"
+
+        val withSys = OnDeviceReplySuggestionClient.buildCacheablePrefix(
+            userNotepad = notepad,
+            systemPrompt = system,
+            supportsSystemInstruction = true
+        )
+        assertTrue(withSys.contains("USER NOTEPAD"))
+        assertTrue(withSys.contains("Name: Marco"))
+        assertTrue(!withSys.contains("System rules"))
+
+        val withoutSys = OnDeviceReplySuggestionClient.buildCacheablePrefix(
+            userNotepad = notepad,
+            systemPrompt = system,
+            supportsSystemInstruction = false
+        )
+        assertTrue(withoutSys.contains("System rules"))
+        assertTrue(withoutSys.contains("Name: Marco"))
+    }
+
+    @Test
+    fun splitTurnsPromptExcludesNotepadContent() {
+        val turns = ReplyPromptSupport.buildTurnsPrompt(
+            recentTurns = listOf(TranscriptTurnInput("Buongiorno", "Good morning")),
+            latestTurn = TranscriptTurnInput("Dove abiti?", "Where do you live?")
+        )
+        assertTrue(turns.contains("Good morning"))
+        assertTrue(turns.contains("Where do you live?"))
+        assertTrue(!turns.contains("USER NOTEPAD"))
+    }
+
+    @Test
+    fun generateSuggestionsStreamsPartialsAndReusesExplicitPrefixCache() = runTest {
+        val createdCaches = CopyOnWriteArrayList<CreateCachedContextRequest>()
+        val seenRequests = CopyOnWriteArrayList<GenerateContentRequest>()
+        val fakeModel = createFakeGenerativeModel(
+            explicitCachingAvailable = true,
+            onCreateCache = { req -> createdCaches.add(req) },
+            streamChunks = listOf(
+                "1. Mi chiamo Marco.",
+                " || My name is Marco.\n",
+                "2. Abito a Milano. || I live in Milan."
+            ),
+            onGenerateRequest = { req -> seenRequests.add(req) }
+        )
+
+        val client = OnDeviceReplySuggestionClient(modelProvider = { fakeModel })
+        val partialSnapshots = mutableListOf<List<ReplySuggestion>>()
+
+        val result = client.generateSuggestions(
+            userNotepad = "Name: Marco\nCity: Milan",
+            recentTurns = emptyList(),
+            latestTurn = TranscriptTurnInput("Come si chiama?", "What is your name?"),
+            language = AiSuggestionLanguage.BILINGUAL_IT_EN,
+            onPartialSuggestions = { partialSnapshots.add(it) }
+        )
+
+        assertTrue(result is SuggestionResult.Success)
+        val success = result as SuggestionResult.Success
+        assertEquals(2, success.suggestions.size)
+        assertEquals("Mi chiamo Marco.", success.suggestions[0].italian)
+        assertEquals("My name is Marco.", success.suggestions[0].english)
+        assertEquals("Abito a Milano.", success.suggestions[1].italian)
+
+        // Streaming emitted Suggestion #1 before chunk 3 arrived.
+        assertEquals(1, partialSnapshots.size)
+        assertEquals(1, partialSnapshots[0].size)
+        assertEquals("Mi chiamo Marco.", partialSnapshots[0][0].italian)
+
+        // Explicit cache was created with unified prefix and referenced by cachedContextName.
+        assertEquals(1, createdCaches.size)
+        assertTrue(createdCaches[0].promptPrefix.textString.contains("Name: Marco"))
+        assertEquals(1, seenRequests.size)
+        assertNotNull(seenRequests[0].cachedContextName)
+
+        // Second inference with identical notes & tone reuses the cached context without recreating it.
+        val result2 = client.generateSuggestions(
+            userNotepad = "Name: Marco\nCity: Milan",
+            recentTurns = listOf(TranscriptTurnInput("Come si chiama?", "What is your name?")),
+            latestTurn = TranscriptTurnInput("Dove abita?", "Where do you live?"),
+            language = AiSuggestionLanguage.BILINGUAL_IT_EN,
+            tone = AiSuggestionTone.BALANCED
+        )
+        assertTrue(result2 is SuggestionResult.Success)
+        assertEquals(1, createdCaches.size)
+
+        // Switching tone creates a new cached context with the new tone rule.
+        val result3 = client.generateSuggestions(
+            userNotepad = "Name: Marco\nCity: Milan",
+            recentTurns = listOf(TranscriptTurnInput("Come si chiama?", "What is your name?")),
+            latestTurn = TranscriptTurnInput("Dove abita?", "Where do you live?"),
+            language = AiSuggestionLanguage.BILINGUAL_IT_EN,
+            tone = AiSuggestionTone.FORMAL
+        )
+        assertTrue(result3 is SuggestionResult.Success)
+        assertEquals(2, createdCaches.size)
+        assertTrue(createdCaches[1].promptPrefix.textString.contains("formal 'Lei'"))
+    }
+
+    @Test
+    fun generateSuggestionsFallsBackToPromptPrefixWhenCachingUnavailable() = runTest {
+        val seenRequests = CopyOnWriteArrayList<GenerateContentRequest>()
+        val fakeModel = createFakeGenerativeModel(
+            explicitCachingAvailable = false,
+            streamChunks = listOf("1. My name is Marco."),
+            onGenerateRequest = { req -> seenRequests.add(req) }
+        )
+
+        val client = OnDeviceReplySuggestionClient(modelProvider = { fakeModel })
+        val result = client.generateSuggestions(
+            userNotepad = "Name: Marco",
+            recentTurns = emptyList(),
+            latestTurn = TranscriptTurnInput("Come si chiama?", "What is your name?"),
+            language = AiSuggestionLanguage.ENGLISH_ONLY
+        )
+
+        assertTrue(result is SuggestionResult.Success)
+        val success = result as SuggestionResult.Success
+        assertEquals(1, success.suggestions.size)
+        assertEquals("", success.suggestions[0].italian)
+        assertEquals("My name is Marco.", success.suggestions[0].english)
+        assertEquals(1, seenRequests.size)
+        assertTrue(seenRequests[0].cachedContextName == null)
+        assertTrue(seenRequests[0].promptPrefix?.textString?.contains("Name: Marco") == true)
+    }
+
+    private fun createFakeGenerativeModel(
+        explicitCachingAvailable: Boolean,
+        streamChunks: List<String>,
+        onCreateCache: (CreateCachedContextRequest) -> Unit = {},
+        onGenerateRequest: (GenerateContentRequest) -> Unit = {}
+    ): GenerativeModel {
+        val fakeCaches = Proxy.newProxyInstance(
+            Caches::class.java.classLoader,
+            arrayOf(Caches::class.java)
+        ) { _, method, args ->
+            when (method.name) {
+                "create" -> {
+                    val req = args[0] as CreateCachedContextRequest
+                    onCreateCache(req)
+                    newCachedContext(req.name)
+                }
+                "delete" -> true
+                "list" -> emptyList<CachedContext>()
+                else -> null
+            }
+        } as Caches
+
+        return Proxy.newProxyInstance(
+            GenerativeModel::class.java.classLoader,
+            arrayOf(GenerativeModel::class.java)
+        ) { _, method, args ->
+            when (method.name) {
+                "getCaches" -> fakeCaches
+                "checkStatus" -> FeatureStatus.AVAILABLE
+                "isCachingFeatureAvailable" -> explicitCachingAvailable
+                "isSystemPromptAvailable" -> false
+                "warmup" -> Unit
+                "close" -> Unit
+                "generateContentStream" -> {
+                    val req = args[0] as GenerateContentRequest
+                    onGenerateRequest(req)
+                    flow<GenerateContentResponse> {
+                        for (chunk in streamChunks) {
+                            delay(5)
+                            emit(newGenerateContentResponse(chunk))
+                        }
+                    }
+                }
+                else -> null
+            }
+        } as GenerativeModel
+    }
+
+    private fun newCachedContext(name: String): CachedContext {
+        val ctor = CachedContext::class.java.declaredConstructors.first()
+        ctor.isAccessible = true
+        return ctor.newInstance(name, null) as CachedContext
+    }
+
+    private fun newGenerateContentResponse(text: String): GenerateContentResponse {
+        val candCtor = Candidate::class.java.declaredConstructors.first()
+        candCtor.isAccessible = true
+        val candidate = candCtor.newInstance(text, null, null) as Candidate
+
+        val respCtor = GenerateContentResponse::class.java.declaredConstructors.first {
+            it.parameterCount == 3
+        }
+        respCtor.isAccessible = true
+        return respCtor.newInstance(listOf(candidate), emptyList<Candidate>(), null) as GenerateContentResponse
+    }
+}

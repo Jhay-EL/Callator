@@ -1,0 +1,859 @@
+package com.callator.network
+
+import android.os.DeadObjectException
+import android.os.RemoteException
+import com.callator.data.AiSuggestionLanguage
+import com.callator.data.AiSuggestionTone
+import com.google.mlkit.genai.common.DownloadStatus
+import com.google.mlkit.genai.common.FeatureStatus
+import com.google.mlkit.genai.prompt.GenerateContentRequest
+import com.google.mlkit.genai.prompt.Generation
+import com.google.mlkit.genai.prompt.GenerationConfig
+import com.google.mlkit.genai.prompt.GenerativeModel
+import com.google.mlkit.genai.prompt.ModelConfig
+import com.google.mlkit.genai.prompt.ModelPreference
+import com.google.mlkit.genai.prompt.ModelReleaseStage
+import com.google.mlkit.genai.prompt.PromptPrefix
+import com.google.mlkit.genai.prompt.SystemInstruction
+import com.google.mlkit.genai.prompt.TextPart
+import com.google.mlkit.genai.prompt.createCachedContextRequest
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+sealed interface OnDeviceAiStatus {
+    data object Checking : OnDeviceAiStatus
+    data object Available : OnDeviceAiStatus
+    data object Downloadable : OnDeviceAiStatus
+    data class Downloading(
+        val totalBytes: Long?,
+        val downloadedBytes: Long,
+        val waitingForDeviceConstraints: Boolean = false
+    ) : OnDeviceAiStatus
+    data object Unavailable : OnDeviceAiStatus
+    data class Error(val message: String) : OnDeviceAiStatus
+}
+
+/**
+ * Generates reply suggestions completely on-device using Gemini Nano via
+ * Android ML Kit GenAI Prompt API (backed by AICore), using explicit/implicit
+ * prefix KV-caching and streaming token output for low active-call latency.
+ */
+class OnDeviceReplySuggestionClient(
+    private val modelProvider: (() -> GenerativeModel)? = null
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val modelMutex = Mutex()
+    private val suggestionMutex = Mutex()
+    private val translationMutex = Mutex()
+
+    @Volatile
+    private var preferFastNpu: Boolean = true
+    @Volatile
+    private var cachedModel: GenerativeModel? = null
+    @Volatile
+    private var cachedTranslationModel: GenerativeModel? = null
+    @Volatile
+    private var cachedSupportsSystemPrompt: Boolean? = null
+    @Volatile
+    private var cachedSupportsExplicitCaching: Boolean? = null
+    @Volatile
+    private var cachedAvailable: Boolean = false
+    @Volatile
+    private var hasWarmedUp: Boolean = false
+    @Volatile
+    private var activeCacheName: String? = null
+    @Volatile
+    private var activeCachePrefixHash: Int? = null
+    @Volatile
+    private var lastWarmupPrefixHash: Int? = null
+    @Volatile
+    private var cooldownUntilMs: Long = 0L
+    @Volatile
+    private var consecutiveTimeouts: Int = 0
+    private var downloadJob: Job? = null
+    private var warmupJob: Job? = null
+
+    fun setPreferFastNpu(enabled: Boolean) {
+        if (preferFastNpu == enabled) return
+        preferFastNpu = enabled
+        invalidateCachedModel()
+        refreshStatusAsync()
+    }
+
+    private fun invalidateCachedModel() {
+        val previousSuggestion: GenerativeModel?
+        val previousTranslation: GenerativeModel?
+        val oldCacheName: String?
+        synchronized(this) {
+            previousSuggestion = cachedModel
+            previousTranslation = cachedTranslationModel
+            oldCacheName = activeCacheName
+            cachedModel = null
+            cachedTranslationModel = null
+            cachedSupportsSystemPrompt = null
+            cachedSupportsExplicitCaching = null
+            cachedAvailable = false
+            hasWarmedUp = false
+            activeCacheName = null
+            activeCachePrefixHash = null
+            lastWarmupPrefixHash = null
+        }
+        if (previousSuggestion != null || previousTranslation != null) {
+            scope.launch {
+                if (previousSuggestion != null && oldCacheName != null) {
+                    runCatching { previousSuggestion.caches.delete(oldCacheName) }
+                }
+                if (previousSuggestion != null) {
+                    runCatching { previousSuggestion.close() }
+                }
+                if (previousTranslation != null && previousTranslation !== previousSuggestion) {
+                    runCatching { previousTranslation.close() }
+                }
+            }
+        }
+    }
+
+    private val _status = MutableStateFlow<OnDeviceAiStatus>(OnDeviceAiStatus.Checking)
+    val status: StateFlow<OnDeviceAiStatus> = _status.asStateFlow()
+
+    private suspend fun getOrCreateModel(): GenerativeModel {
+        cachedModel?.let { return it }
+        return modelMutex.withLock {
+            cachedModel?.let { return@withLock it }
+            val customProvider = modelProvider
+            if (customProvider != null) {
+                return@withLock customProvider().also { cachedModel = it }
+            }
+
+            val selected = createClientWithPreference()
+            cachedModel = selected
+            selected
+        }
+    }
+
+    private suspend fun getOrCreateTranslationModel(): GenerativeModel {
+        cachedTranslationModel?.let { return it }
+        return modelMutex.withLock {
+            cachedTranslationModel?.let { return@withLock it }
+            val customProvider = modelProvider
+            if (customProvider != null) {
+                return@withLock customProvider().also { cachedTranslationModel = it }
+            }
+
+            // Dedicated client prevents ON_DEVICE_CONTEXT_NANO caption translation from
+            // evicting or contending with the reply suggestion KV prefix cache.
+            val selected = createClientWithPreference()
+            cachedTranslationModel = selected
+            selected
+        }
+    }
+
+    private suspend fun createClientWithPreference(): GenerativeModel {
+        val fastClient = if (preferFastNpu) {
+            runCatching {
+                val fastConfig = GenerationConfig.Builder().apply {
+                    modelConfig = ModelConfig.Builder().apply {
+                        preference = ModelPreference.FAST
+                        releaseStage = ModelReleaseStage.STABLE
+                    }.build()
+                }.build()
+                Generation.getClient(fastConfig)
+            }.getOrNull()
+        } else {
+            null
+        }
+
+        return if (fastClient != null) {
+            val fastStatus = runCatching {
+                withTimeoutOrNull(STATUS_TIMEOUT_MS) { fastClient.checkStatus() }
+            }.getOrNull() ?: FeatureStatus.UNAVAILABLE
+            if (fastStatus != FeatureStatus.UNAVAILABLE) {
+                if (fastStatus == FeatureStatus.AVAILABLE) {
+                    cachedAvailable = true
+                }
+                fastClient
+            } else {
+                runCatching { fastClient.close() }
+                Generation.getClient()
+            }
+        } else {
+            Generation.getClient()
+        }
+    }
+
+    private suspend fun supportsSystemInstruction(model: GenerativeModel): Boolean {
+        cachedSupportsSystemPrompt?.let { return it }
+        val supported = runCatching { model.isSystemPromptAvailable() }.getOrDefault(false)
+        cachedSupportsSystemPrompt = supported
+        return supported
+    }
+
+    private suspend fun supportsExplicitCaching(model: GenerativeModel): Boolean {
+        cachedSupportsExplicitCaching?.let { return it }
+        val supported = runCatching { model.isCachingFeatureAvailable() }.getOrDefault(false)
+        cachedSupportsExplicitCaching = supported
+        return supported
+    }
+
+    private suspend fun ensureExplicitPrefixCacheLocked(
+        model: GenerativeModel,
+        unifiedPrefix: String
+    ): String? {
+        if (!supportsExplicitCaching(model)) return null
+        val prefixHash = unifiedPrefix.hashCode()
+        val currentName = activeCacheName
+        if (currentName != null && activeCachePrefixHash == prefixHash) {
+            return currentName
+        }
+
+        if (currentName != null) {
+            runCatching { model.caches.delete(currentName) }
+            activeCacheName = null
+            activeCachePrefixHash = null
+        }
+
+        val targetName = "callator_ctx_${prefixHash.toUInt()}"
+        val created = runCatching {
+            withTimeoutOrNull(CACHE_CREATE_TIMEOUT_MS) {
+                model.caches.create(
+                    createCachedContextRequest(targetName, PromptPrefix(unifiedPrefix))
+                )
+            }
+        }.getOrNull()
+
+        return if (created != null) {
+            activeCacheName = created.name
+            activeCachePrefixHash = prefixHash
+            created.name
+        } else {
+            null
+        }
+    }
+
+    fun refreshStatusAsync() {
+        scope.launch {
+            refreshStatus()
+        }
+    }
+
+    suspend fun refreshStatus(): OnDeviceAiStatus = withContext(Dispatchers.IO) {
+        if (downloadJob?.isActive == true) {
+            return@withContext _status.value
+        }
+        _status.value = OnDeviceAiStatus.Checking
+        val resolved = try {
+            when (getOrCreateModel().checkStatus()) {
+                FeatureStatus.AVAILABLE -> {
+                    cachedAvailable = true
+                    OnDeviceAiStatus.Available
+                }
+                FeatureStatus.DOWNLOADABLE -> {
+                    cachedAvailable = false
+                    OnDeviceAiStatus.Downloadable
+                }
+                FeatureStatus.DOWNLOADING -> {
+                    cachedAvailable = false
+                    OnDeviceAiStatus.Downloading(
+                        totalBytes = null,
+                        downloadedBytes = 0L,
+                        waitingForDeviceConstraints = true
+                    )
+                }
+
+                else -> {
+                    cachedAvailable = false
+                    OnDeviceAiStatus.Unavailable
+                }
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            cachedAvailable = false
+            OnDeviceAiStatus.Error(t.message ?: "Unable to check on-device AICore status")
+        }
+        _status.value = resolved
+        resolved
+    }
+
+    suspend fun isAvailableNow(): Boolean = withContext(Dispatchers.IO) {
+        if (cachedAvailable) return@withContext true
+        try {
+            val available = getOrCreateModel().checkStatus() == FeatureStatus.AVAILABLE
+            cachedAvailable = available
+            if (available && _status.value !is OnDeviceAiStatus.Available) {
+                _status.value = OnDeviceAiStatus.Available
+            }
+            available
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun startDownload(forceRestart: Boolean = false) {
+        if (downloadJob?.isActive == true) {
+            if (!forceRestart) return
+            downloadJob?.cancel()
+        }
+        downloadJob = scope.launch {
+            downloadModel()
+        }
+    }
+
+    suspend fun downloadModel(): OnDeviceAiStatus = withContext(Dispatchers.IO) {
+        var stallHintJob: Job? = null
+        try {
+            val model = getOrCreateModel()
+            when (model.checkStatus()) {
+                FeatureStatus.AVAILABLE -> {
+                    _status.value = OnDeviceAiStatus.Available
+                    return@withContext OnDeviceAiStatus.Available
+                }
+
+                FeatureStatus.UNAVAILABLE -> {
+                    _status.value = OnDeviceAiStatus.Unavailable
+                    return@withContext OnDeviceAiStatus.Unavailable
+                }
+            }
+
+            var knownTotalBytes: Long? = null
+            var receivedAnyProgress = false
+            var sawTerminalEvent = false
+            _status.value = OnDeviceAiStatus.Downloading(totalBytes = null, downloadedBytes = 0L)
+
+            stallHintJob = launch {
+                kotlinx.coroutines.delay(12_000L)
+                if (!receivedAnyProgress) {
+                    val current = _status.value
+                    if (current is OnDeviceAiStatus.Downloading) {
+                        _status.value = current.copy(waitingForDeviceConstraints = true)
+                    }
+                }
+            }
+
+            model.download().collect { dlStatus ->
+                when (dlStatus) {
+                    is DownloadStatus.DownloadStarted -> {
+                        knownTotalBytes = dlStatus.bytesToDownload
+                        _status.value = OnDeviceAiStatus.Downloading(
+                            totalBytes = knownTotalBytes,
+                            downloadedBytes = 0L
+                        )
+                    }
+
+                    is DownloadStatus.DownloadProgress -> {
+                        if (dlStatus.totalBytesDownloaded > 0L) {
+                            receivedAnyProgress = true
+                        }
+                        _status.value = OnDeviceAiStatus.Downloading(
+                            totalBytes = knownTotalBytes,
+                            downloadedBytes = dlStatus.totalBytesDownloaded,
+                            waitingForDeviceConstraints = false
+                        )
+                    }
+
+                    DownloadStatus.DownloadCompleted -> {
+                        sawTerminalEvent = true
+                        stallHintJob?.cancel()
+                        val resolved = when (model.checkStatus()) {
+                            FeatureStatus.AVAILABLE -> OnDeviceAiStatus.Available
+                            FeatureStatus.DOWNLOADABLE -> OnDeviceAiStatus.Downloadable
+                            FeatureStatus.DOWNLOADING -> OnDeviceAiStatus.Downloading(
+                                totalBytes = knownTotalBytes,
+                                downloadedBytes = knownTotalBytes ?: 0L,
+                                waitingForDeviceConstraints = true
+                            )
+                            else -> OnDeviceAiStatus.Unavailable
+                        }
+                        _status.value = resolved
+                    }
+
+                    is DownloadStatus.DownloadFailed -> {
+                        sawTerminalEvent = true
+                        stallHintJob?.cancel()
+                        _status.value = OnDeviceAiStatus.Error(
+                            dlStatus.e.message ?: "Gemini Nano download failed"
+                        )
+                    }
+                }
+            }
+
+            stallHintJob.cancel()
+            if (!sawTerminalEvent) {
+                val postStatus = when (model.checkStatus()) {
+                    FeatureStatus.AVAILABLE -> OnDeviceAiStatus.Available
+                    FeatureStatus.UNAVAILABLE -> OnDeviceAiStatus.Unavailable
+                    FeatureStatus.DOWNLOADABLE -> OnDeviceAiStatus.Error(
+                        "AICore deferred the download. Check Wi-Fi/VPN or plug in charger and retry."
+                    )
+                    FeatureStatus.DOWNLOADING -> OnDeviceAiStatus.Downloading(
+                        totalBytes = knownTotalBytes,
+                        downloadedBytes = (_status.value as? OnDeviceAiStatus.Downloading)?.downloadedBytes ?: 0L,
+                        waitingForDeviceConstraints = true
+                    )
+                    else -> OnDeviceAiStatus.Unavailable
+                }
+                _status.value = postStatus
+            }
+            _status.value
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            val err = OnDeviceAiStatus.Error(t.message ?: "Gemini Nano download error")
+            _status.value = err
+            err
+        } finally {
+            stallHintJob?.cancel()
+        }
+    }
+
+    /**
+     * Pre-warms Gemini Nano in AICore memory and pre-populates the explicit KV prefix cache
+     * for [userNotepad] and [language] before the caller finishes speaking.
+     */
+    fun warmupAsync(
+        userNotepad: String = "",
+        language: AiSuggestionLanguage = AiSuggestionLanguage.BILINGUAL_IT_EN,
+        tone: AiSuggestionTone = AiSuggestionTone.BALANCED
+    ) {
+        if (downloadJob?.isActive == true || suggestionMutex.isLocked) {
+            return
+        }
+        val unifiedPrefix = if (userNotepad.isNotBlank()) {
+            ReplyPromptSupport.buildUnifiedPrefix(
+                userNotepad = userNotepad,
+                language = language,
+                tone = tone
+            )
+        } else {
+            ""
+        }
+        val targetHash = unifiedPrefix.takeIf { it.isNotEmpty() }?.hashCode()
+        if (hasWarmedUp && (targetHash == null || lastWarmupPrefixHash == targetHash)) {
+            return
+        }
+
+        warmupJob?.cancel()
+        warmupJob = scope.launch {
+            if (downloadJob?.isActive == true || suggestionMutex.isLocked) {
+                return@launch
+            }
+            suggestionMutex.withLock {
+                if (downloadJob?.isActive == true) return@withLock
+                if (hasWarmedUp && (targetHash == null || lastWarmupPrefixHash == targetHash)) {
+                    return@withLock
+                }
+                try {
+                    val model = getOrCreateModel()
+                    if (!cachedAvailable) {
+                        val status = withTimeoutOrNull(STATUS_TIMEOUT_MS) { model.checkStatus() }
+                        if (status != FeatureStatus.AVAILABLE) return@withLock
+                        cachedAvailable = true
+                        _status.value = OnDeviceAiStatus.Available
+                    }
+                    if (!hasWarmedUp) {
+                        withTimeoutOrNull(WARMUP_TIMEOUT_MS) {
+                            model.warmup()
+                        }
+                        hasWarmedUp = true
+                    }
+                    if (unifiedPrefix.isNotEmpty()) {
+                        ensureExplicitPrefixCacheLocked(model, unifiedPrefix)
+                        lastWarmupPrefixHash = targetHash
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    private fun buildSuggestionRequest(
+        dynamicTurnsPrompt: String,
+        unifiedPrefix: String,
+        cachedContextName: String?,
+        language: AiSuggestionLanguage
+    ): GenerateContentRequest {
+        val builder = GenerateContentRequest.Builder(TextPart(dynamicTurnsPrompt))
+        if (!cachedContextName.isNullOrBlank()) {
+            builder.cachedContextName = cachedContextName
+        } else {
+            builder.promptPrefix = PromptPrefix(unifiedPrefix)
+        }
+        builder.temperature = 0.2f
+        builder.maxOutputTokens = when (language) {
+            AiSuggestionLanguage.BILINGUAL_IT_EN -> MAX_TOKENS_BILINGUAL
+            AiSuggestionLanguage.ITALIAN_ONLY,
+            AiSuggestionLanguage.ENGLISH_ONLY -> MAX_TOKENS_SINGLE_LANGUAGE
+        }
+        builder.candidateCount = 1
+        builder.enableThinking = false
+        return builder.build()
+    }
+
+    suspend fun generateSuggestions(
+        userNotepad: String,
+        recentTurns: List<TranscriptTurnInput>,
+        latestTurn: TranscriptTurnInput,
+        language: AiSuggestionLanguage = AiSuggestionLanguage.BILINGUAL_IT_EN,
+        tone: AiSuggestionTone = AiSuggestionTone.BALANCED,
+        onPartialSuggestions: (List<ReplySuggestion>) -> Unit = {}
+    ): SuggestionResult = withContext(Dispatchers.IO) {
+        if (userNotepad.isBlank()) {
+            return@withContext SuggestionResult.Error("Add your personal context in AI Notes first.")
+        }
+        if (downloadJob?.isActive == true) {
+            return@withContext SuggestionResult.Error("On-device Gemini Nano is downloading via AICore.")
+        }
+
+        val remainingCooldown = cooldownUntilMs - System.currentTimeMillis()
+        if (remainingCooldown > 0L) {
+            return@withContext SuggestionResult.Error(
+                "AICore is recovering from a slow response. Tap Suggest again in a moment."
+            )
+        }
+
+        // Cancel background warmup immediately so active call suggestion inference proceeds without waiting.
+        warmupJob?.cancel()
+
+        suggestionMutex.withLock {
+            try {
+                val model = getOrCreateModel()
+                if (!cachedAvailable) {
+                    val status = withTimeoutOrNull(STATUS_TIMEOUT_MS) { model.checkStatus() }
+                        ?: return@withLock SuggestionResult.Error(
+                            "AICore is temporarily busy. Tap Suggest to retry."
+                        )
+                    when (status) {
+                        FeatureStatus.AVAILABLE -> {
+                            cachedAvailable = true
+                            _status.value = OnDeviceAiStatus.Available
+                        }
+
+                        FeatureStatus.DOWNLOADABLE -> {
+                            _status.value = OnDeviceAiStatus.Downloadable
+                            return@withLock SuggestionResult.Error(
+                                "On-device Gemini Nano isn't downloaded yet. Open Settings to prepare it."
+                            )
+                        }
+
+                        FeatureStatus.DOWNLOADING -> {
+                            _status.value = OnDeviceAiStatus.Downloading(totalBytes = null, downloadedBytes = 0L)
+                            return@withLock SuggestionResult.Error(
+                                "On-device Gemini Nano is still downloading via AICore."
+                            )
+                        }
+
+                        else -> {
+                            _status.value = OnDeviceAiStatus.Unavailable
+                            return@withLock SuggestionResult.Error(
+                                "On-device Gemini Nano is unavailable on this device."
+                            )
+                        }
+                    }
+                }
+
+                val unifiedPrefix = ReplyPromptSupport.buildUnifiedPrefix(
+                    userNotepad = userNotepad,
+                    language = language,
+                    tone = tone
+                )
+                val dynamicTurnsPrompt = ReplyPromptSupport.buildTurnsPrompt(
+                    recentTurns = recentTurns,
+                    latestTurn = latestTurn
+                )
+                val cachedContextName = ensureExplicitPrefixCacheLocked(model, unifiedPrefix)
+                lastWarmupPrefixHash = unifiedPrefix.hashCode()
+
+                val streamed = runStreamedInference(
+                    model = model,
+                    unifiedPrefix = unifiedPrefix,
+                    dynamicTurnsPrompt = dynamicTurnsPrompt,
+                    cachedContextName = cachedContextName,
+                    language = language,
+                    onPartialSuggestions = onPartialSuggestions
+                )
+
+                val finalOutcome = if (streamed.cacheRejected && cachedContextName != null) {
+                    activeCacheName = null
+                    activeCachePrefixHash = null
+                    runStreamedInference(
+                        model = model,
+                        unifiedPrefix = unifiedPrefix,
+                        dynamicTurnsPrompt = dynamicTurnsPrompt,
+                        cachedContextName = null,
+                        language = language,
+                        onPartialSuggestions = onPartialSuggestions
+                    )
+                } else {
+                    streamed
+                }
+
+                if (finalOutcome.error != null) {
+                    throw finalOutcome.error
+                }
+
+                if (finalOutcome.timedOut) {
+                    val partial = finalOutcome.suggestions
+                    if (partial.isNotEmpty()) {
+                        consecutiveTimeouts = 0
+                        cooldownUntilMs = 0L
+                        hasWarmedUp = true
+                        return@withLock SuggestionResult.Success(partial)
+                    }
+                    consecutiveTimeouts++
+                    cooldownUntilMs = System.currentTimeMillis() + AICORE_TIMEOUT_COOLDOWN_MS
+                    if (consecutiveTimeouts >= 2) {
+                        consecutiveTimeouts = 0
+                        invalidateCachedModel()
+                    }
+                    return@withLock SuggestionResult.Error(
+                        "AICore took too long to respond. Tap Suggest to retry."
+                    )
+                }
+
+                consecutiveTimeouts = 0
+                cooldownUntilMs = 0L
+                hasWarmedUp = true
+
+                if (finalOutcome.suggestions.isEmpty()) {
+                    SuggestionResult.Error("On-device AI returned an empty suggestion.")
+                } else {
+                    SuggestionResult.Success(finalOutcome.suggestions)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                cachedAvailable = false
+                if (isBinderOrServiceFailure(t)) {
+                    cooldownUntilMs = System.currentTimeMillis() + AICORE_TIMEOUT_COOLDOWN_MS
+                    invalidateCachedModel()
+                }
+                SuggestionResult.Error(t.message ?: "On-device suggestion failed")
+            }
+        }
+    }
+
+    private data class StreamedOutcome(
+        val suggestions: List<ReplySuggestion>,
+        val timedOut: Boolean,
+        val cacheRejected: Boolean = false,
+        val error: Throwable? = null
+    )
+
+    private suspend fun runStreamedInference(
+        model: GenerativeModel,
+        unifiedPrefix: String,
+        dynamicTurnsPrompt: String,
+        cachedContextName: String?,
+        language: AiSuggestionLanguage,
+        onPartialSuggestions: (List<ReplySuggestion>) -> Unit
+    ): StreamedOutcome {
+        val request = buildSuggestionRequest(
+            dynamicTurnsPrompt = dynamicTurnsPrompt,
+            unifiedPrefix = unifiedPrefix,
+            cachedContextName = cachedContextName,
+            language = language
+        )
+        val buffer = StringBuilder()
+        var lastEmitted = emptyList<ReplySuggestion>()
+        var streamError: Throwable? = null
+
+        val completed = withTimeoutOrNull(INFERENCE_TIMEOUT_MS) {
+            try {
+                model.generateContentStream(request).collect { chunk ->
+                    val piece = chunk.candidates.firstOrNull()?.text.orEmpty()
+                    if (piece.isNotEmpty()) {
+                        buffer.append(piece)
+                        val partial = ReplyPromptSupport.parseSuggestions(
+                            rawText = buffer.toString(),
+                            language = language,
+                            isFinal = false
+                        )
+                        if (partial.isNotEmpty() && partial != lastEmitted) {
+                            lastEmitted = partial
+                            onPartialSuggestions(partial)
+                        }
+                    }
+                }
+                true
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                streamError = t
+                false
+            }
+        }
+
+        val err = streamError
+        if (err != null) {
+            val isCacheError = cachedContextName != null && isCacheRelatedFailure(err)
+            return StreamedOutcome(
+                suggestions = emptyList(),
+                timedOut = false,
+                cacheRejected = isCacheError,
+                error = if (isCacheError) null else err
+            )
+        }
+
+        val rawText = buffer.toString()
+        val parsed = ReplyPromptSupport.parseSuggestions(
+            rawText = rawText,
+            language = language,
+            isFinal = true
+        ).ifEmpty {
+            parseFallbackLines(rawText, language)
+        }
+
+        return StreamedOutcome(
+            suggestions = parsed,
+            timedOut = completed == null
+        )
+    }
+
+    suspend fun translateToEnglish(
+        italianText: String,
+        contextNote: String = ""
+    ): String? = withContext(Dispatchers.IO) {
+        val trimmedInput = italianText.trim()
+        if (trimmedInput.isEmpty()) return@withContext ""
+        if (downloadJob?.isActive == true) return@withContext null
+        if (System.currentTimeMillis() < cooldownUntilMs) return@withContext null
+
+        translationMutex.withLock {
+            try {
+                val model = getOrCreateTranslationModel()
+                if (!cachedAvailable) {
+                    val status = withTimeoutOrNull(STATUS_TIMEOUT_MS) { model.checkStatus() }
+                    if (status != FeatureStatus.AVAILABLE) {
+                        return@withLock null
+                    }
+                    cachedAvailable = true
+                }
+
+                val baseInstruction = "Translate the caller's Italian speech into accurate, natural English. " +
+                    "Output ONLY the English translation without quotes, labels, or explanations."
+                val trimmedContext = contextNote.trim()
+                val supportsSystemInstruction = supportsSystemInstruction(model)
+
+                val builder = if (supportsSystemInstruction) {
+                    GenerateContentRequest.Builder(
+                        SystemInstruction(baseInstruction),
+                        TextPart(trimmedInput)
+                    ).apply {
+                        if (trimmedContext.isNotEmpty()) {
+                            promptPrefix = PromptPrefix(
+                                "Reference context (for names/terms only): ${trimmedContext.take(600)}\n\n"
+                            )
+                        }
+                    }
+                } else {
+                    val inlinePrefix = buildString {
+                        append(baseInstruction)
+                        if (trimmedContext.isNotEmpty()) {
+                            append("\nReference context (for names/terms only): ")
+                            append(trimmedContext.take(600))
+                        }
+                        append("\n\n")
+                    }
+                    GenerateContentRequest.Builder(
+                        TextPart("Italian: $trimmedInput")
+                    ).apply {
+                        promptPrefix = PromptPrefix(inlinePrefix)
+                    }
+                }
+                builder.temperature = 0.1f
+                builder.maxOutputTokens = 128
+                builder.candidateCount = 1
+                builder.enableThinking = false
+
+                val response = withTimeoutOrNull(TRANSLATE_TIMEOUT_MS) {
+                    model.generateContent(builder.build())
+                } ?: return@withLock null
+
+                response.candidates.firstOrNull()?.text
+                    ?.trim()
+                    ?.removePrefix("\"")
+                    ?.removeSuffix("\"")
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                if (isBinderOrServiceFailure(t)) {
+                    invalidateCachedModel()
+                }
+                null
+            }
+        }
+    }
+
+    private fun isCacheRelatedFailure(t: Throwable): Boolean {
+        val msg = t.message?.lowercase().orEmpty()
+        return msg.contains("cache") || msg.contains("context") || msg.contains("not found")
+    }
+
+    private fun isBinderOrServiceFailure(t: Throwable): Boolean {
+        if (t is DeadObjectException || t is RemoteException) return true
+        val msg = t.message?.lowercase().orEmpty()
+        return msg.contains("not responding") ||
+            msg.contains("binder") ||
+            msg.contains("dead") ||
+            msg.contains("ipc") ||
+            msg.contains("service") ||
+            msg.contains("closed")
+    }
+
+    internal companion object {
+        private const val INFERENCE_TIMEOUT_MS = 8_000L
+        private const val TRANSLATE_TIMEOUT_MS = 4_500L
+        private const val WARMUP_TIMEOUT_MS = 4_000L
+        private const val CACHE_CREATE_TIMEOUT_MS = 2_500L
+        private const val STATUS_TIMEOUT_MS = 3_000L
+        private const val AICORE_TIMEOUT_COOLDOWN_MS = 2_500L
+        private const val MAX_TOKENS_BILINGUAL = 84
+        private const val MAX_TOKENS_SINGLE_LANGUAGE = 64
+
+        internal fun buildCacheablePrefix(
+            userNotepad: String,
+            systemPrompt: String,
+            supportsSystemInstruction: Boolean
+        ): String {
+            val notepadPrefix = "${ReplyPromptSupport.buildNotepadPrefix(userNotepad)}\n\n"
+            return if (supportsSystemInstruction) {
+                notepadPrefix
+            } else {
+                "$systemPrompt\n\n$notepadPrefix"
+            }
+        }
+
+        /**
+         * Fallback parser in case a compact on-device model replies with plain lines
+         * rather than structured lines or JSON.
+         */
+        internal fun parseFallbackLines(
+            rawText: String,
+            language: AiSuggestionLanguage = AiSuggestionLanguage.BILINGUAL_IT_EN
+        ): List<ReplySuggestion> = ReplyPromptSupport.parseLineFormattedSuggestions(
+            rawText = rawText
+                .replace("```json", "")
+                .replace("```", "")
+                .trim(),
+            language = language
+        )
+    }
+}
