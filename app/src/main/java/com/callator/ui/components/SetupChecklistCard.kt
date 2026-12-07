@@ -1,5 +1,10 @@
 package com.callator.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +45,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.callator.shizuku.ShizukuStatus
+import kotlinx.coroutines.delay
 
 private enum class HealthLevel {
     GREEN,
@@ -93,6 +100,18 @@ fun SetupStatusIndicator(
         HealthLevel.RED -> "Not Configured"
     }
 
+    var showGreenIndicator by remember { mutableStateOf(true) }
+    LaunchedEffect(healthLevel) {
+        if (healthLevel == HealthLevel.GREEN) {
+            showGreenIndicator = true
+            delay(3_000L)
+            showGreenIndicator = false
+        } else {
+            showGreenIndicator = true
+        }
+    }
+    val showIndicator = healthLevel != HealthLevel.GREEN || showGreenIndicator || expanded
+
     val (shizukuTitle, shizukuSubtitle, shizukuActionLabel, shizukuAction) = when (shizukuStatus) {
         ShizukuStatus.READY -> Quad("Shizuku active", "Authorized for caller downlink", null, {})
         ShizukuStatus.PERMISSION_REQUIRED -> Quad(
@@ -122,7 +141,7 @@ fun SetupStatusIndicator(
             ok = isDefaultDialer,
             isCritical = false,
             title = if (isDefaultDialer) "Default Phone App" else "Set Default Phone App",
-            subtitle = if (isDefaultDialer) "Active" else "Needed for incoming calls",
+            subtitle = if (isDefaultDialer) "Active" else "Needed for in-call translation & AI",
             actionLabel = if (isDefaultDialer) null else "Set",
             onAction = onRequestDefaultDialer
         ),
@@ -172,117 +191,124 @@ fun SetupStatusIndicator(
         )
     )
 
-    Box(modifier = modifier) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .semantics { contentDescription = "App status: $statusSummary" }
-                .clickable {
-                    onRefreshShizuku()
-                    expanded = true
-                }
-        ) {
+    AnimatedVisibility(
+        visible = showIndicator,
+        enter = fadeIn() + expandHorizontally(),
+        exit = fadeOut() + shrinkHorizontally(),
+        modifier = modifier
+    ) {
+        Box {
             Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(12.dp)
+                    .size(36.dp)
                     .clip(CircleShape)
-                    .background(indicatorColor)
-            )
-        }
-
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            shape = MaterialTheme.shapes.extraLarge,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.widthIn(min = 310.dp, max = 360.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                    .semantics { contentDescription = "App status: $statusSummary" }
+                    .clickable {
+                        onRefreshShizuku()
+                        expanded = true
+                    }
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+                Box(
+                    modifier = Modifier
+                        .size(12.dp)
+                        .clip(CircleShape)
+                        .background(indicatorColor)
+                )
+            }
+
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                shape = MaterialTheme.shapes.extraLarge,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.widthIn(min = 310.dp, max = 360.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(indicatorColor)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = statusSummary,
-                        style = MaterialTheme.typography.titleSmallEmphasized,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                items.forEachIndexed { index, entry ->
-                    val icon = when {
-                        entry.ok -> Icons.Default.CheckCircle
-                        entry.isCritical -> Icons.Default.Error
-                        else -> Icons.Default.Warning
-                    }
-                    val tint = when {
-                        entry.ok -> Color(0xFF22C55E)
-                        entry.isCritical -> Color(0xFFEF4444)
-                        else -> Color(0xFFF59E0B)
-                    }
-
-                    SegmentedListItem(
-                        onClick = {
-                            if (entry.actionLabel != null) {
-                                expanded = false
-                                entry.onAction()
-                            }
-                        },
-                        enabled = entry.actionLabel != null,
-                        shapes = ListItemDefaults.segmentedShapes(index, items.size),
-                        colors = ListItemDefaults.segmentedColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                        ),
-                        leadingContent = {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                tint = tint,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        },
-                        supportingContent = {
-                            Text(
-                                text = entry.subtitle,
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        },
-                        trailingContent = if (entry.actionLabel != null) {
-                            {
-                                FilledTonalButton(
-                                    onClick = {
-                                        expanded = false
-                                        entry.onAction()
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                ) {
-                                    Text(
-                                        text = entry.actionLabel,
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                }
-                            }
-                        } else null
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
                     ) {
-                        Text(
-                            text = entry.title,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(indicatorColor)
                         )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = statusSummary,
+                            style = MaterialTheme.typography.titleSmallEmphasized,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    items.forEachIndexed { index, entry ->
+                        val icon = when {
+                            entry.ok -> Icons.Default.CheckCircle
+                            entry.isCritical -> Icons.Default.Error
+                            else -> Icons.Default.Warning
+                        }
+                        val tint = when {
+                            entry.ok -> Color(0xFF22C55E)
+                            entry.isCritical -> Color(0xFFEF4444)
+                            else -> Color(0xFFF59E0B)
+                        }
+
+                        SegmentedListItem(
+                            onClick = {
+                                if (entry.actionLabel != null) {
+                                    expanded = false
+                                    entry.onAction()
+                                }
+                            },
+                            enabled = entry.actionLabel != null,
+                            shapes = ListItemDefaults.segmentedShapes(index, items.size),
+                            colors = ListItemDefaults.segmentedColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                            ),
+                            leadingContent = {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    tint = tint,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            supportingContent = {
+                                Text(
+                                    text = entry.subtitle,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            },
+                            trailingContent = if (entry.actionLabel != null) {
+                                {
+                                    FilledTonalButton(
+                                        onClick = {
+                                            expanded = false
+                                            entry.onAction()
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = entry.actionLabel,
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
+                                }
+                            } else null
+                        ) {
+                            Text(
+                                text = entry.title,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
             }

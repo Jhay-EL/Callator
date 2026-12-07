@@ -1,6 +1,5 @@
 package com.callator.ui.screens
 
-import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -11,7 +10,9 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,63 +29,41 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Assistant
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FiberManualRecord
-import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Vibration
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.callator.data.AiSuggestionEngine
 import com.callator.data.AiSuggestionLanguage
 import com.callator.data.AiSuggestionTone
@@ -253,36 +232,28 @@ private fun SettingsRootPage(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 104.dp),
+        contentPadding = PaddingValues(top = 6.dp, bottom = 36.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                SettingsSectionHeader("Calls & Translation")
-
+            OneUiSettingsGroup("Calls & Translation") {
                 SettingsNavRow(
-                    index = 0,
-                    count = 5,
                     icon = Icons.Default.Translate,
                     iconTint = MaterialTheme.colorScheme.primary,
                     title = "Live Translation Engine",
                     subtitle = translationSummary,
                     onClick = { onNavigate(SettingsPage.Translation) }
                 )
-
+                OneUiSettingsDivider()
                 SettingsNavRow(
-                    index = 1,
-                    count = 5,
                     icon = Icons.Default.NotificationsActive,
-                    iconTint = MaterialTheme.colorScheme.secondary,
+                    iconTint = Color(0xFF60BBE8),
                     title = "Call Ringtone",
                     subtitle = ringtoneSummary,
                     onClick = { onNavigate(SettingsPage.Ringtone) }
                 )
-
+                OneUiSettingsDivider()
                 SettingsSwitchRow(
-                    index = 2,
-                    count = 5,
                     icon = Icons.Default.AutoAwesome,
                     iconTint = MaterialTheme.colorScheme.primary,
                     title = "Auto-translate active calls",
@@ -290,21 +261,17 @@ private fun SettingsRootPage(
                     checked = settings.autoStartTranslation,
                     onCheckedChange = onToggleAutoStart
                 )
-
+                OneUiSettingsDivider()
                 SettingsSwitchRow(
-                    index = 3,
-                    count = 5,
                     icon = Icons.Default.Subtitles,
-                    iconTint = MaterialTheme.colorScheme.secondary,
+                    iconTint = Color(0xFF60BBE8),
                     title = "Show original caller speech",
                     subtitle = "Display live caller transcript alongside English",
                     checked = settings.showOriginalSpeech,
                     onCheckedChange = onToggleShowOriginal
                 )
-
+                OneUiSettingsDivider()
                 SettingsSwitchRow(
-                    index = 4,
-                    count = 5,
                     icon = Icons.Default.FiberManualRecord,
                     iconTint = MaterialTheme.colorScheme.error,
                     title = "Auto-record full calls",
@@ -316,22 +283,16 @@ private fun SettingsRootPage(
         }
 
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                SettingsSectionHeader("Intelligence & System")
-
+            OneUiSettingsGroup("Intelligence & System") {
                 SettingsNavRow(
-                    index = 0,
-                    count = 2,
                     icon = Icons.Default.Assistant,
-                    iconTint = MaterialTheme.colorScheme.tertiary,
+                    iconTint = Color(0xFFA794F2),
                     title = "AI Reply Suggestions",
                     subtitle = aiSummary,
                     onClick = { onNavigate(SettingsPage.AiSuggestions) }
                 )
-
+                OneUiSettingsDivider()
                 SettingsNavRow(
-                    index = 1,
-                    count = 2,
                     icon = Icons.Default.GraphicEq,
                     iconTint = MaterialTheme.colorScheme.primary,
                     title = "Audio Capture",
@@ -356,16 +317,14 @@ private fun TranslationSubPage(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 32.dp),
+        contentPadding = PaddingValues(top = 6.dp, bottom = 36.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                SettingsSectionHeader("On-Device Translation Engine")
+            OneUiSettingsGroup("On-Device Translation Engine") {
                 engines.forEachIndexed { index, engine ->
+                    if (index > 0) OneUiSettingsDivider()
                     SettingsRadioRow(
-                        index = index,
-                        count = engines.size,
                         title = engine.shortLabel,
                         subtitle = engine.description,
                         selected = settings.translationEngine == engine,
@@ -377,13 +336,10 @@ private fun TranslationSubPage(
         }
 
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                SettingsSectionHeader("Voice Output")
+            OneUiSettingsGroup("Voice Output") {
                 SettingsSwitchRow(
-                    index = 0,
-                    count = 1,
                     icon = Icons.AutoMirrored.Filled.VolumeUp,
-                    iconTint = MaterialTheme.colorScheme.tertiary,
+                    iconTint = Color(0xFFA794F2),
                     title = "Spoken English Output (Offline TTS)",
                     subtitle = "Optional audio playback of translated caller speech (also toggleable mid-call).",
                     checked = settings.localTtsPlaybackEnabled,
@@ -393,53 +349,26 @@ private fun TranslationSubPage(
         }
 
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                SettingsSectionHeader("Context & Grounding")
-                SegmentedListItem(
-                    checked = settings.useAiNotesForTranslation,
-                    onCheckedChange = onToggleUseAiNotesForTranslation,
-                    enabled = true,
-                    shapes = ListItemDefaults.segmentedShapes(0, 1),
-                    colors = ListItemDefaults.segmentedColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                    ),
-                    leadingContent = {
-                        Icon(
-                            imageVector = Icons.Default.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
+            OneUiSettingsGroup("Context & Grounding") {
+                SettingsSwitchRow(
+                    icon = Icons.Default.AutoAwesome,
+                    iconTint = MaterialTheme.colorScheme.primary,
+                    title = "Use AI Notes as context",
+                    subtitle = when (settings.translationEngine) {
+                        LiveTranslationEngine.ON_DEVICE_FAST ->
+                            "Provides optional AI Notes grounding if translation falls back to Gemini Nano. AI Notes always feed AI Reply Suggestions."
+                        LiveTranslationEngine.ON_DEVICE_CONTEXT_NANO ->
+                            "Always enabled automatically when Nano Context Translation is selected."
                     },
-                    supportingContent = {
-                        Text(
-                            text = when (settings.translationEngine) {
-                                LiveTranslationEngine.ON_DEVICE_FAST ->
-                                    "Applies AI Notes when using Nano Context translation. AI Notes always feed AI Reply Suggestions."
-                                LiveTranslationEngine.ON_DEVICE_CONTEXT_NANO ->
-                                    "Refines finalized IT→EN translations with your active AI Notes. AI Notes always feed AI Reply Suggestions."
-                            },
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    },
-                    trailingContent = {
-                        Switch(
-                            checked = settings.useAiNotesForTranslation,
-                            onCheckedChange = onToggleUseAiNotesForTranslation,
-                            enabled = true
-                        )
-                    }
-                ) {
-                    Text(
-                        text = "Use AI Notes as context",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+                    checked = settings.useAiNotesForTranslation ||
+                        settings.translationEngine == LiveTranslationEngine.ON_DEVICE_CONTEXT_NANO,
+                    onCheckedChange = onToggleUseAiNotesForTranslation
+                )
             }
         }
 
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 SettingsSectionHeader("Offline Speech & Translation")
                 OnDeviceLocalTranslationStatusCard(
                     status = onDeviceLocalStatus,
@@ -523,13 +452,13 @@ private fun RingtoneSubPage(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 32.dp),
+        contentPadding = PaddingValues(top = 6.dp, bottom = 36.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                SettingsSectionHeader("Ringtone Sound")
+            OneUiSettingsGroup("Ringtone Sound") {
                 modes.forEachIndexed { index, mode ->
+                    if (index > 0) OneUiSettingsDivider()
                     val subtitle = if (
                         mode == RingtoneMode.CUSTOM &&
                         settings.customRingtoneTitle.isNotBlank()
@@ -539,8 +468,6 @@ private fun RingtoneSubPage(
                         mode.description
                     }
                     SettingsRadioRow(
-                        index = index,
-                        count = modes.size,
                         title = mode.shortLabel,
                         subtitle = subtitle,
                         selected = settings.ringtoneMode == mode,
@@ -561,7 +488,7 @@ private fun RingtoneSubPage(
         item {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = MaterialTheme.shapes.extraLarge,
+                shape = RoundedCornerShape(26.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -576,6 +503,10 @@ private fun RingtoneSubPage(
                             onStopPreview()
                             onPickCustomRingtone()
                         },
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        ),
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(
@@ -590,6 +521,12 @@ private fun RingtoneSubPage(
                     FilledTonalButton(
                         onClick = onTogglePreview,
                         enabled = canPreview,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.45f),
+                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        ),
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(
@@ -605,11 +542,8 @@ private fun RingtoneSubPage(
         }
 
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                SettingsSectionHeader("Vibration")
+            OneUiSettingsGroup("Vibration") {
                 SettingsSwitchRow(
-                    index = 0,
-                    count = 1,
                     icon = Icons.Default.Vibration,
                     iconTint = MaterialTheme.colorScheme.primary,
                     title = "Vibrate on incoming call",
@@ -622,7 +556,6 @@ private fun RingtoneSubPage(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun AiSuggestionsSubPage(
     settings: AppSettings,
@@ -635,27 +568,22 @@ private fun AiSuggestionsSubPage(
 ) {
     val bannerColor by animateColorAsState(
         targetValue = if (settings.aiSuggestionsEnabled) {
-            MaterialTheme.colorScheme.primaryContainer
+            MaterialTheme.colorScheme.surfaceContainer
         } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh
+            MaterialTheme.colorScheme.surfaceContainerLow
         },
         label = "ai_suggestions_banner_color"
     )
-    val bannerContentColor = if (settings.aiSuggestionsEnabled) {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurface
-    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 32.dp),
+        contentPadding = PaddingValues(top = 6.dp, bottom = 36.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         item {
             Surface(
                 color = bannerColor,
-                shape = MaterialTheme.shapes.extraLarge,
+                shape = RoundedCornerShape(26.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { onToggleAiSuggestions(!settings.aiSuggestionsEnabled) }
@@ -663,26 +591,28 @@ private fun AiSuggestionsSubPage(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Use AI reply suggestions",
-                            style = MaterialTheme.typography.titleMediumEmphasized,
-                            color = bannerContentColor
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = "Draft live reply ideas from your AI Notes during calls",
                             style = MaterialTheme.typography.bodySmall,
-                            color = bannerContentColor.copy(alpha = 0.8f)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Switch(
                         checked = settings.aiSuggestionsEnabled,
-                        onCheckedChange = onToggleAiSuggestions
+                        onCheckedChange = onToggleAiSuggestions,
+                        colors = oneUiSwitchColors()
                     )
                 }
             }
@@ -690,12 +620,10 @@ private fun AiSuggestionsSubPage(
 
         item {
             val tones = AiSuggestionTone.entries
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                SettingsSectionHeader("Reply Tone")
+            OneUiSettingsGroup("Reply Tone") {
                 tones.forEachIndexed { index, tone ->
+                    if (index > 0) OneUiSettingsDivider()
                     SettingsRadioRow(
-                        index = index,
-                        count = tones.size,
                         title = tone.shortLabel,
                         subtitle = tone.description,
                         selected = settings.aiSuggestionTone == tone,
@@ -708,12 +636,10 @@ private fun AiSuggestionsSubPage(
 
         item {
             val languages = AiSuggestionLanguage.entries
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                SettingsSectionHeader("Suggestion Language")
+            OneUiSettingsGroup("Suggestion Language") {
                 languages.forEachIndexed { index, language ->
+                    if (index > 0) OneUiSettingsDivider()
                     SettingsRadioRow(
-                        index = index,
-                        count = languages.size,
                         title = language.shortLabel,
                         subtitle = language.description,
                         selected = settings.aiSuggestionLanguage == language,
@@ -726,12 +652,10 @@ private fun AiSuggestionsSubPage(
 
         item {
             val engines = AiSuggestionEngine.entries
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                SettingsSectionHeader("Reply Engine")
+            OneUiSettingsGroup("Reply Engine") {
                 engines.forEachIndexed { index, engine ->
+                    if (index > 0) OneUiSettingsDivider()
                     SettingsRadioRow(
-                        index = index,
-                        count = engines.size,
                         title = engine.shortLabel,
                         subtitle = engine.description,
                         selected = settings.aiSuggestionEngine == engine,
@@ -743,7 +667,7 @@ private fun AiSuggestionsSubPage(
         }
 
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 SettingsSectionHeader("On-Device Model")
                 OnDeviceAiStatusCard(
                     onDeviceStatus = onDeviceStatus,
@@ -804,13 +728,13 @@ private fun OnDeviceModelStatusCard(
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = MaterialTheme.shapes.extraLarge,
+        shape = RoundedCornerShape(26.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(horizontal = 18.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -820,7 +744,7 @@ private fun OnDeviceModelStatusCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
@@ -831,7 +755,7 @@ private fun OnDeviceModelStatusCard(
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                     Column {
                         Text(
@@ -857,6 +781,10 @@ private fun OnDeviceModelStatusCard(
                     Spacer(modifier = Modifier.width(8.dp))
                     FilledTonalButton(
                         onClick = onAction,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        ),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                     ) {
                         Icon(
@@ -878,10 +806,16 @@ private fun OnDeviceModelStatusCard(
                 if (progressFraction != null) {
                     LinearProgressIndicator(
                         progress = { progressFraction },
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                         modifier = Modifier.fillMaxWidth()
                     )
                 } else {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    LinearProgressIndicator(
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }
@@ -918,16 +852,14 @@ private fun AudioSourceSubPage(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 32.dp),
+        contentPadding = PaddingValues(top = 6.dp, bottom = 36.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                SettingsSectionHeader("Shizuku Capture Source")
+            OneUiSettingsGroup("Shizuku Capture Source") {
                 options.forEachIndexed { index, option ->
+                    if (index > 0) OneUiSettingsDivider()
                     SettingsRadioRow(
-                        index = index,
-                        count = options.size,
                         title = option.label,
                         subtitle = option.description,
                         selected = selectedSource == option,
@@ -941,13 +873,13 @@ private fun AudioSourceSubPage(
         item {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = MaterialTheme.shapes.extraLarge,
+                shape = RoundedCornerShape(26.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
-                    modifier = Modifier.padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.Top
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Default.Info,
@@ -967,20 +899,58 @@ private fun AudioSourceSubPage(
 }
 
 @Composable
+private fun OneUiSettingsGroup(
+    title: String,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SettingsSectionHeader(title)
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(26.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                content = content
+            )
+        }
+    }
+}
+
+@Composable
+private fun OneUiSettingsDivider() {
+    HorizontalDivider(
+        thickness = 0.5.dp,
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+        modifier = Modifier.padding(horizontal = 18.dp)
+    )
+}
+
+@Composable
+private fun oneUiSwitchColors() = SwitchDefaults.colors(
+    checkedThumbColor = Color.White,
+    checkedTrackColor = MaterialTheme.colorScheme.primary,
+    checkedBorderColor = Color.Transparent,
+    uncheckedThumbColor = Color(0xFFD1D5DB),
+    uncheckedTrackColor = Color(0xFF3A3A42),
+    uncheckedBorderColor = Color.Transparent
+)
+
+@Composable
 private fun SettingsSectionHeader(title: String) {
     Text(
         text = title,
         style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.primary,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
+        fontSize = 13.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        fontWeight = FontWeight.Medium,
+        modifier = Modifier.padding(start = 16.dp, bottom = 6.dp)
     )
 }
 
 @Composable
 private fun SettingsSwitchRow(
-    index: Int,
-    count: Int,
     icon: ImageVector,
     iconTint: Color,
     title: String,
@@ -988,45 +958,52 @@ private fun SettingsSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
-    SegmentedListItem(
-        checked = checked,
-        onCheckedChange = onCheckedChange,
-        shapes = ListItemDefaults.segmentedShapes(index, count),
-        colors = ListItemDefaults.segmentedColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        ),
-        leadingContent = {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier.size(28.dp),
+            contentAlignment = Alignment.Center
+        ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = iconTint
-            )
-        },
-        supportingContent = {
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall
-            )
-        },
-        trailingContent = {
-            Switch(
-                checked = checked,
-                onCheckedChange = onCheckedChange
+                tint = iconTint,
+                modifier = Modifier.size(22.dp)
             )
         }
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium
+                ),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = oneUiSwitchColors()
         )
     }
 }
 
 @Composable
 private fun SettingsNavRow(
-    index: Int,
-    count: Int,
     icon: ImageVector,
     iconTint: Color,
     title: String,
@@ -1034,78 +1011,95 @@ private fun SettingsNavRow(
     subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     onClick: () -> Unit
 ) {
-    SegmentedListItem(
-        onClick = onClick,
-        shapes = ListItemDefaults.segmentedShapes(index, count),
-        colors = ListItemDefaults.segmentedColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        ),
-        leadingContent = {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier.size(28.dp),
+            contentAlignment = Alignment.Center
+        ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = iconTint
+                tint = iconTint,
+                modifier = Modifier.size(22.dp)
             )
-        },
-        supportingContent = {
+        }
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium
+                ),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = subtitleColor
             )
-        },
-        trailingContent = {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold
+        Spacer(modifier = Modifier.width(12.dp))
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
         )
     }
 }
 
 @Composable
 private fun SettingsRadioRow(
-    index: Int,
-    count: Int,
     title: String,
     subtitle: String,
     selected: Boolean,
     enabled: Boolean,
     onClick: () -> Unit
 ) {
-    SegmentedListItem(
-        selected = selected,
-        onClick = onClick,
-        enabled = enabled,
-        shapes = ListItemDefaults.segmentedShapes(index, count),
-        colors = ListItemDefaults.segmentedColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        ),
-        leadingContent = {
-            RadioButton(
-                selected = selected,
-                onClick = null,
-                enabled = enabled
+    val contentAlpha = if (enabled) 1f else 0.48f
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RadioButton(
+            selected = selected,
+            onClick = null,
+            enabled = enabled,
+            colors = RadioButtonDefaults.colors(
+                selectedColor = MaterialTheme.colorScheme.primary,
+                unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                disabledSelectedColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                disabledUnselectedColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+            ),
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium
+                ),
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha)
             )
-        },
-        supportingContent = {
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodySmall
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha)
             )
         }
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold
-        )
     }
 }
