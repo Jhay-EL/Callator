@@ -45,6 +45,21 @@ class PcmAudioConditionerTest {
         assertTrue(peakOut <= 32767)
     }
 
+    @Test
+    fun reportsRawPeakAndAcceptsSofterVoiceOverBackgroundNoise() {
+        val conditioner = PcmAudioConditioner()
+        val backgroundNoise = buildSinePcm(sampleCount = 640, amplitude = 240.0, freqHz = 180.0)
+        repeat(6) {
+            conditioner.processChunk(backgroundNoise)
+        }
+
+        // Softer caller voice (360 peak / ~255 RMS) should still exceed bounded noise floor
+        val softVoice = buildSinePcm(sampleCount = 640, amplitude = 500.0, freqHz = 420.0)
+        val res = conditioner.processChunk(softVoice)
+        assertTrue(res.rawPeakAbs >= 450)
+        assertTrue("Expected softer speech to trigger isVoiced despite line noise", res.isVoiced)
+    }
+
     private fun buildConstantPcm(sampleCount: Int, sampleValue: Int): ByteArray {
         val out = ByteArray(sampleCount * 2)
         for (i in 0 until sampleCount) {

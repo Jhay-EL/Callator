@@ -16,6 +16,7 @@ class PcmAudioConditioner {
         val conditionedPcm: ByteArray,
         val rawFilteredRms: Double,
         val isVoiced: Boolean,
+        val rawPeakAbs: Int = 0,
     ) {
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
@@ -25,13 +26,15 @@ class PcmAudioConditioner {
 
             return conditionedPcm.contentEquals(other.conditionedPcm) &&
                 (rawFilteredRms == other.rawFilteredRms) &&
-                (isVoiced == other.isVoiced)
+                (isVoiced == other.isVoiced) &&
+                (rawPeakAbs == other.rawPeakAbs)
         }
 
         override fun hashCode(): Int {
             var result = conditionedPcm.contentHashCode()
             result = (31 * result) + rawFilteredRms.hashCode()
             result = (31 * result) + isVoiced.hashCode()
+            result = (31 * result) + rawPeakAbs
             return result
         }
     }
@@ -63,12 +66,16 @@ class PcmAudioConditioner {
         val filtered = DoubleArray(sampleCount)
         var sumSq = 0.0
         var peakAbs = 0.0
+        var rawPeakAbs = 0
 
         for (i in 0 until sampleCount) {
             val idx = i * 2
-            val rawSample = ((pcmBytes[idx].toInt() and 0xFF) or (pcmBytes[idx + 1].toInt() shl 8))
+            val rawInt = ((pcmBytes[idx].toInt() and 0xFF) or (pcmBytes[idx + 1].toInt() shl 8))
                 .toShort()
-                .toDouble()
+                .toInt()
+            val absRaw = kotlin.math.abs(rawInt)
+            if (absRaw > rawPeakAbs) rawPeakAbs = absRaw
+            val rawSample = rawInt.toDouble()
             // 1-pole DC blocker (~80 Hz @ 16 kHz)
             val hp = (rawSample - prevIn) + (DC_BLOCK_ALPHA * prevOut)
             prevIn = rawSample
@@ -119,18 +126,19 @@ class PcmAudioConditioner {
             conditionedPcm = outBytes,
             rawFilteredRms = rawRms,
             isVoiced = isVoiced,
+            rawPeakAbs = rawPeakAbs,
         )
     }
 
     internal companion object {
         const val DC_BLOCK_ALPHA = 0.969
-        const val INITIAL_NOISE_FLOOR_RMS = 90.0
-        const val MAX_NOISE_TRACK_RMS = 550.0
+        const val INITIAL_NOISE_FLOOR_RMS = 75.0
+        const val MAX_NOISE_TRACK_RMS = 220.0
         const val NOISE_FLOOR_DECAY = 0.92
-        const val MIN_START_RMS = 210.0
-        const val MIN_HOLD_RMS = 140.0
-        const val START_SNR_MULTIPLIER = 2.5
-        const val HOLD_SNR_MULTIPLIER = 1.75
+        const val MIN_START_RMS = 120.0
+        const val MIN_HOLD_RMS = 80.0
+        const val START_SNR_MULTIPLIER = 2.0
+        const val HOLD_SNR_MULTIPLIER = 1.5
         const val TARGET_SPEECH_RMS = 2400.0
         const val MAX_GAIN = 4.2
         const val SAFE_PEAK_CEILING = 29500.0
