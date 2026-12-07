@@ -4,6 +4,7 @@ import android.app.Application
 import com.callator.data.AiContextRepository
 import com.callator.data.AiSuggestionEngine
 import com.callator.data.CallHistoryStore
+import com.callator.data.CallIntentionRepository
 import com.callator.data.ContactsRepository
 import com.callator.data.SettingsRepository
 import com.callator.network.LocalTtsAudioPlayer
@@ -19,6 +20,9 @@ class CallatorApplication : Application() {
         private set
 
     lateinit var aiContextRepository: AiContextRepository
+        private set
+
+    lateinit var callIntentionRepository: CallIntentionRepository
         private set
 
     lateinit var contactsRepository: ContactsRepository
@@ -49,6 +53,7 @@ class CallatorApplication : Application() {
         super.onCreate()
         settingsRepository = SettingsRepository(this)
         aiContextRepository = AiContextRepository(this)
+        callIntentionRepository = CallIntentionRepository(this)
         contactsRepository = ContactsRepository(this)
         callHistoryStore = CallHistoryStore(this)
         shizukuAudioBridge = ShizukuAudioBridge(this)
@@ -59,6 +64,7 @@ class CallatorApplication : Application() {
             refreshStatusAsync()
         }
         onDeviceTranslationManager = OnDeviceTranslationManager(onDeviceSuggestionClient).apply {
+            refreshStatusAsync()
             warmupAsync()
         }
         localTtsAudioPlayer = LocalTtsAudioPlayer(this).apply {
@@ -69,6 +75,7 @@ class CallatorApplication : Application() {
             settingsRepository = settingsRepository,
             aiContextRepository = aiContextRepository,
             shizukuAudioBridge = shizukuAudioBridge,
+            callIntentionRepository = callIntentionRepository,
             onDeviceSuggestionClient = onDeviceSuggestionClient,
             onDeviceTranslationManager = onDeviceTranslationManager,
             localTtsAudioPlayer = localTtsAudioPlayer

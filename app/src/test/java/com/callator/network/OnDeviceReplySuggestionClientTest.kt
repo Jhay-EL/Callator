@@ -2,6 +2,7 @@ package com.callator.network
 
 import com.callator.data.AiSuggestionLanguage
 import com.callator.data.AiSuggestionTone
+import com.callator.data.CallDirection
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.prompt.CachedContext
 import com.google.mlkit.genai.prompt.Caches
@@ -198,6 +199,114 @@ class OnDeviceReplySuggestionClientTest {
         assertEquals(1, seenRequests.size)
         assertTrue(seenRequests[0].cachedContextName == null)
         assertTrue(seenRequests[0].promptPrefix?.textString?.contains("Name: Marco") == true)
+    }
+
+    @Test
+    fun openingIntentionReusesKvPrefixCacheAndInMemoryOpeningCache() = runTest {
+        val createdCaches = CopyOnWriteArrayList<CreateCachedContextRequest>()
+        val seenRequests = CopyOnWriteArrayList<GenerateContentRequest>()
+        val fakeModel = createFakeGenerativeModel(
+            explicitCachingAvailable = true,
+            onCreateCache = { req -> createdCaches.add(req) },
+            streamChunks = listOf(
+                "1. Ciao, mi chiamo John Lloyd Malabanan, vorrei un certificato medico. || Hi, my name is John Lloyd Malabanan, I would like to request a medical certificate."
+            ),
+            onGenerateRequest = { req -> seenRequests.add(req) }
+        )
+
+        val client = OnDeviceReplySuggestionClient(modelProvider = { fakeModel })
+        val notepad = "Name: John Lloyd Malabanan"
+        val intention1 = "calling a doctor to get a medical certificate because im sick"
+
+        // First opening call creates KV prefix cache once and invokes inference once.
+        val res1 = client.generateSuggestions(
+            userNotepad = notepad,
+            recentTurns = emptyList(),
+            latestTurn = TranscriptTurnInput("", ""),
+            callIntention = intention1,
+            isOpeningTurn = true
+        )
+        assertTrue(res1 is SuggestionResult.Success)
+        assertEquals(1, createdCaches.size)
+        assertEquals(1, seenRequests.size)
+
+        // Switching to a different intention reuses the SAME explicit KV prefix cache!
+        val res2 = client.generateSuggestions(
+            userNotepad = notepad,
+            recentTurns = emptyList(),
+            latestTurn = TranscriptTurnInput("", ""),
+            callIntention = "booking a dentist appointment",
+            isOpeningTurn = true
+        )
+        assertTrue(res2 is SuggestionResult.Success)
+        assertEquals(1, createdCaches.size)
+        assertEquals(2, seenRequests.size)
+
+        // Switching back to intention1 hits the in-memory opening cache (no extra AICore call).
+        val res1Cached = client.generateSuggestions(
+            userNotepad = notepad,
+            recentTurns = emptyList(),
+            latestTurn = TranscriptTurnInput("", ""),
+            callIntention = intention1,
+            isOpeningTurn = true
+        )
+        assertTrue(res1Cached is SuggestionResult.Success)
+        assertEquals(2, seenRequests.size)
+
+        // Manual refresh (bypassOpeningCache = true) forces fresh inference while keeping KV cache.
+        val res1Refreshed = client.generateSuggestions(
+            userNotepad = notepad,
+            recentTurns = emptyList(),
+            latestTurn = TranscriptTurnInput("", ""),
+            callIntention = intention1,
+            isOpeningTurn = true,
+            bypassOpeningCache = true
+        )
+        assertTrue(res1Refreshed is SuggestionResult.Success)
+        assertEquals(1, createdCaches.size)
+        assertEquals(3, seenRequests.size)
+    }
+
+    @Test
+    fun openingCacheSeparatesOutgoingAndIncomingDirections() = runTest {
+        val seenRequests = CopyOnWriteArrayList<GenerateContentRequest>()
+        val fakeModel = createFakeGenerativeModel(
+            explicitCachingAvailable = true,
+            streamChunks = listOf("1. Buongiorno. || Good morning."),
+            onGenerateRequest = { req -> seenRequests.add(req) }
+        )
+        val client = OnDeviceReplySuggestionClient(modelProvider = { fakeModel })
+        val notepad = "Name: John Lloyd"
+
+        val outgoing = client.generateSuggestions(
+            userNotepad = notepad,
+            recentTurns = emptyList(),
+            latestTurn = TranscriptTurnInput("", ""),
+            callDirection = CallDirection.OUTGOING,
+            isOpeningTurn = true
+        )
+        assertTrue(outgoing is SuggestionResult.Success)
+        assertEquals(1, seenRequests.size)
+
+        val incoming = client.generateSuggestions(
+            userNotepad = notepad,
+            recentTurns = emptyList(),
+            latestTurn = TranscriptTurnInput("", ""),
+            callDirection = CallDirection.INCOMING,
+            isOpeningTurn = true
+        )
+        assertTrue(incoming is SuggestionResult.Success)
+        assertEquals(2, seenRequests.size)
+
+        val outgoingCached = client.generateSuggestions(
+            userNotepad = notepad,
+            recentTurns = emptyList(),
+            latestTurn = TranscriptTurnInput("", ""),
+            callDirection = CallDirection.OUTGOING,
+            isOpeningTurn = true
+        )
+        assertTrue(outgoingCached is SuggestionResult.Success)
+        assertEquals(2, seenRequests.size)
     }
 
     private fun createFakeGenerativeModel(

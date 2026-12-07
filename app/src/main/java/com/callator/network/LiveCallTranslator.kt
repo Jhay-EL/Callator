@@ -27,6 +27,7 @@ interface LiveCallTranslator {
         listener: TranslatorListener
     )
 
+    fun updateContextNote(contextNote: String) {}
     fun sendPcm16kChunk(pcmBytes: ByteArray)
     fun disconnect()
 }

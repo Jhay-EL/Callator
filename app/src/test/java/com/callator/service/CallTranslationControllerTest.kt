@@ -1,17 +1,49 @@
 package com.callator.service
 
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
+import com.callator.data.AiContextRepository
+import com.callator.data.AiSuggestionEngine
+import com.callator.data.AiSuggestionLanguage
 import com.callator.data.AppSettings
+import com.callator.data.CallDirection
+import com.callator.data.CallIntentionRepository
+import com.callator.data.LiveTranslationEngine
+import com.callator.data.SettingsRepository
+import com.callator.network.OnDeviceReplySuggestionClient
+import com.callator.network.OnDeviceTranslationManager
 import com.callator.network.ReplySuggestion
+import com.google.mlkit.genai.common.FeatureStatus
+import com.google.mlkit.genai.prompt.CachedContext
+import com.google.mlkit.genai.prompt.Caches
+import com.google.mlkit.genai.prompt.Candidate
+import com.google.mlkit.genai.prompt.CreateCachedContextRequest
+import com.google.mlkit.genai.prompt.GenerateContentRequest
+import com.google.mlkit.genai.prompt.GenerateContentResponse
+import com.google.mlkit.genai.prompt.GenerativeModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.lang.reflect.Proxy
+import java.util.concurrent.atomic.AtomicInteger
 
 class CallTranslationControllerTest {
 
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
     @Test
-    fun aiReplySuggestionsDefaultToOffInSettings() {
-        assertFalse(AppSettings().aiSuggestionsEnabled)
+    fun aiReplySuggestionsDefaultToOnInSettings() {
+        assertTrue(AppSettings().aiSuggestionsEnabled)
     }
 
     @Test
@@ -135,5 +167,266 @@ class CallTranslationControllerTest {
         assertEquals(2, history.size)
         assertEquals("sug-3", history[1].id)
         assertEquals("Vivo a Milano centro.", history[1].suggestions[0].italian)
+    }
+
+    @Test
+    fun setCallIntentionGeneratesOpeningSuggestionPreAnswerAndAvoidsDuplicateOnActivation() = runBlocking {
+        val inferenceCount = AtomicInteger(0)
+        val seenRequests = mutableListOf<GenerateContentRequest>()
+        val fakeModel = createFakeModel(
+            streamChunks = listOf(
+                "1. Ciao, mi chiamo John Lloyd Malabanan, vorrei richiedere un certificato medico. || Hi, my name is John Lloyd Malabanan, I would like to request a medical certificate."
+            ),
+            onGenerateRequest = { req ->
+                inferenceCount.incrementAndGet()
+                seenRequests.add(req)
+            }
+        )
+        val context = createTestContext(tempFolder.root)
+        val settingsRepo = SettingsRepository(context).apply {
+            setAiSuggestionsEnabled(false)
+        }
+        val aiContextRepo = AiContextRepository(File(tempFolder.root, "ai_context/profiles.json")).apply {
+            updateProfileContent(state.value.activeProfileId, "Name: John Lloyd Malabanan")
+        }
+        val intentionRepo = CallIntentionRepository(File(tempFolder.root, "ai_context/intentions.json"))
+        val suggestionClient = OnDeviceReplySuggestionClient(modelProvider = { fakeModel })
+        val translationManager = OnDeviceTranslationManager(suggestionClient)
+
+        val controller = CallTranslationController(
+            context = context,
+            settingsRepository = settingsRepo,
+            aiContextRepository = aiContextRepo,
+            shizukuAudioBridge = null,
+            callIntentionRepository = intentionRepo,
+            onDeviceSuggestionClient = suggestionClient,
+            onDeviceTranslationManager = translationManager
+        )
+
+        // Call begins in RINGING or DIALING with AI suggestions initially off.
+        controller.startNewCallSession()
+        assertFalse(settingsRepo.settings.value.aiSuggestionsEnabled)
+        assertEquals("", controller.uiState.value.activeIntention)
+
+        // Setting an intention before answering/accepting auto-enables AI Reply and generates opening sentence.
+        controller.setCallIntention(
+            intention = "calling a doctor to get a medical certificate because im sick",
+            saveAsPreset = true
+        )
+
+        val deadline = System.currentTimeMillis() + 3000L
+        while (controller.uiState.value.suggestions.isEmpty() && System.currentTimeMillis() < deadline) {
+            delay(20)
+        }
+
+        val stateAfterIntention = controller.uiState.value
+        assertTrue(settingsRepo.settings.value.aiSuggestionsEnabled)
+        assertEquals(
+            "calling a doctor to get a medical certificate because im sick",
+            stateAfterIntention.activeIntention
+        )
+        assertEquals(4, intentionRepo.state.value.presets.size)
+        assertEquals(1, stateAfterIntention.suggestions.size)
+        assertTrue(stateAfterIntention.suggestions[0].english.contains("medical certificate"))
+        assertEquals(1, inferenceCount.get())
+        assertTrue(
+            seenRequests[0].contents.firstOrNull()?.toString()
+                ?.contains("medical certificate") == true ||
+                stateAfterIntention.suggestionHistory.firstOrNull()?.triggerPrompt?.startsWith("Opening · ") == true
+        )
+
+        // Transitioning RINGING/DIALING -> ACTIVE must NOT redundantly re-run the same opening suggestion.
+        controller.onCallActivated()
+        delay(80)
+        assertEquals(1, inferenceCount.get())
+
+        // Finishing the call captures the intention in the snapshot and resets state for the next call.
+        val snapshot = controller.finishCallAndSnapshot()
+        assertEquals("calling a doctor to get a medical certificate because im sick", snapshot.intention)
+        assertEquals("", controller.uiState.value.activeIntention)
+        assertNull(controller.uiState.value.activeIntentionId)
+    }
+
+    @Test
+    fun startNewCallSessionAutoGeneratesOpeningWhenAiSuggestionsAlreadyEnabled() = runBlocking {
+        val inferenceCount = AtomicInteger(0)
+        val fakeModel = createFakeModel(
+            streamChunks = listOf("1. Buongiorno! || Good morning!"),
+            onGenerateRequest = { inferenceCount.incrementAndGet() }
+        )
+        val context = createTestContext(tempFolder.root)
+        val settingsRepo = SettingsRepository(context).apply {
+            setAiSuggestionsEnabled(false)
+        }.apply {
+            setAiSuggestionsEnabled(true)
+        }
+        val aiContextRepo = AiContextRepository(File(tempFolder.root, "ai_context/profiles.json"))
+        val suggestionClient = OnDeviceReplySuggestionClient(modelProvider = { fakeModel })
+        val controller = CallTranslationController(
+            context = context,
+            settingsRepository = settingsRepo,
+            aiContextRepository = aiContextRepo,
+            shizukuAudioBridge = null,
+            onDeviceSuggestionClient = suggestionClient,
+            onDeviceTranslationManager = OnDeviceTranslationManager(suggestionClient)
+        )
+
+        controller.startNewCallSession()
+
+        val deadline = System.currentTimeMillis() + 3000L
+        while (controller.uiState.value.suggestions.isEmpty() && System.currentTimeMillis() < deadline) {
+            delay(20)
+        }
+
+        assertEquals(1, inferenceCount.get())
+        assertEquals("Buongiorno!", controller.uiState.value.suggestions.first().italian)
+    }
+
+    @Test
+    fun nanoContextEngineAutomaticallyUsesPopulatedAiNotesWhenToggleIsOff() {
+        val context = createTestContext(tempFolder.root)
+        val settingsRepo = SettingsRepository(context).apply {
+            setTranslationEngine(LiveTranslationEngine.ON_DEVICE_CONTEXT_NANO)
+            setUseAiNotesForTranslation(false)
+        }
+        val aiContextRepo = AiContextRepository(File(tempFolder.root, "ai_context/profiles.json")).apply {
+            updateProfileContent(state.value.activeProfileId, "Name: John Lloyd\nCity: Milan")
+        }
+        val suggestionClient = OnDeviceReplySuggestionClient()
+        val controller = CallTranslationController(
+            context = context,
+            settingsRepository = settingsRepo,
+            aiContextRepository = aiContextRepo,
+            shizukuAudioBridge = null,
+            onDeviceSuggestionClient = suggestionClient,
+            onDeviceTranslationManager = OnDeviceTranslationManager(suggestionClient)
+        )
+
+        val resolved = controller.resolveTranslationContextNote()
+        assertTrue(resolved.contains("John Lloyd"))
+
+        controller.setAiSuggestionLanguage(AiSuggestionLanguage.ITALIAN_ONLY)
+        assertEquals(AiSuggestionLanguage.ITALIAN_ONLY, settingsRepo.settings.value.aiSuggestionLanguage)
+
+        controller.startNewCallSession(CallDirection.OUTGOING)
+        assertEquals(CallDirection.OUTGOING, controller.uiState.value.callDirection)
+    }
+
+    private fun createTestContext(rootDir: File): Context {
+        val map = HashMap<String, Any?>()
+        val editor = object : SharedPreferences.Editor {
+            override fun putString(key: String?, value: String?): SharedPreferences.Editor = apply {
+                if (key != null) map[key] = value
+            }
+            override fun putStringSet(key: String?, values: MutableSet<String>?): SharedPreferences.Editor = apply {
+                if (key != null) map[key] = values
+            }
+            override fun putInt(key: String?, value: Int): SharedPreferences.Editor = apply {
+                if (key != null) map[key] = value
+            }
+            override fun putLong(key: String?, value: Long): SharedPreferences.Editor = apply {
+                if (key != null) map[key] = value
+            }
+            override fun putFloat(key: String?, value: Float): SharedPreferences.Editor = apply {
+                if (key != null) map[key] = value
+            }
+            override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor = apply {
+                if (key != null) map[key] = value
+            }
+            override fun remove(key: String?): SharedPreferences.Editor = apply {
+                if (key != null) map.remove(key)
+            }
+            override fun clear(): SharedPreferences.Editor = apply { map.clear() }
+            override fun commit(): Boolean = true
+            override fun apply() = Unit
+        }
+        val prefs = object : SharedPreferences {
+            override fun getAll(): MutableMap<String, *> = map
+            override fun getString(key: String?, defValue: String?): String? =
+                (map[key] as? String) ?: defValue
+            @Suppress("UNCHECKED_CAST")
+            override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? =
+                (map[key] as? MutableSet<String>) ?: defValues
+            override fun getInt(key: String?, defValue: Int): Int =
+                (map[key] as? Int) ?: defValue
+            override fun getLong(key: String?, defValue: Long): Long =
+                (map[key] as? Long) ?: defValue
+            override fun getFloat(key: String?, defValue: Float): Float =
+                (map[key] as? Float) ?: defValue
+            override fun getBoolean(key: String?, defValue: Boolean): Boolean =
+                (map[key] as? Boolean) ?: defValue
+            override fun contains(key: String?): Boolean = map.containsKey(key)
+            override fun edit(): SharedPreferences.Editor = editor
+            override fun registerOnSharedPreferenceChangeListener(
+                listener: SharedPreferences.OnSharedPreferenceChangeListener?
+            ) = Unit
+            override fun unregisterOnSharedPreferenceChangeListener(
+                listener: SharedPreferences.OnSharedPreferenceChangeListener?
+            ) = Unit
+        }
+        return object : ContextWrapper(null) {
+            override fun getFilesDir(): File = rootDir
+            override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = prefs
+        }
+    }
+
+    private fun createFakeModel(
+        streamChunks: List<String>,
+        onGenerateRequest: (GenerateContentRequest) -> Unit
+    ): GenerativeModel {
+        val fakeCaches = Proxy.newProxyInstance(
+            Caches::class.java.classLoader,
+            arrayOf(Caches::class.java)
+        ) { _, method, args ->
+            when (method.name) {
+                "create" -> {
+                    val req = args[0] as CreateCachedContextRequest
+                    val ctor = CachedContext::class.java.declaredConstructors.first()
+                    ctor.isAccessible = true
+                    ctor.newInstance(req.name, null) as CachedContext
+                }
+                "delete" -> true
+                "list" -> emptyList<CachedContext>()
+                else -> null
+            }
+        } as Caches
+
+        return Proxy.newProxyInstance(
+            GenerativeModel::class.java.classLoader,
+            arrayOf(GenerativeModel::class.java)
+        ) { _, method, args ->
+            when (method.name) {
+                "getCaches" -> fakeCaches
+                "checkStatus" -> FeatureStatus.AVAILABLE
+                "isCachingFeatureAvailable" -> true
+                "isSystemPromptAvailable" -> false
+                "warmup" -> Unit
+                "close" -> Unit
+                "generateContentStream" -> {
+                    val req = args[0] as GenerateContentRequest
+                    onGenerateRequest(req)
+                    flow<GenerateContentResponse> {
+                        for (chunk in streamChunks) {
+                            delay(5)
+                            val candCtor = Candidate::class.java.declaredConstructors.first()
+                            candCtor.isAccessible = true
+                            val candidate = candCtor.newInstance(chunk, null, null) as Candidate
+                            val respCtor = GenerateContentResponse::class.java.declaredConstructors.first {
+                                it.parameterCount == 3
+                            }
+                            respCtor.isAccessible = true
+                            emit(
+                                respCtor.newInstance(
+                                    listOf(candidate),
+                                    emptyList<Candidate>(),
+                                    null
+                                ) as GenerateContentResponse
+                            )
+                        }
+                    }
+                }
+                else -> null
+            }
+        } as GenerativeModel
     }
 }

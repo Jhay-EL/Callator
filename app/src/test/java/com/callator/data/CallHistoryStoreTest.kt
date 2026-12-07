@@ -37,7 +37,8 @@ class CallHistoryStoreTest {
                     timestampMillis = 1_700_000_005_000L
                 )
             ),
-            recordingPath = audioFile.absolutePath
+            recordingPath = audioFile.absolutePath,
+            intention = "Calling a doctor for a medical certificate"
         )
 
         store.saveRecord(record)
@@ -49,8 +50,16 @@ class CallHistoryStoreTest {
         val loaded = reloaded.records.value.first()
         assertEquals("Marco Rossi", loaded.callerName)
         assertEquals("Hello, can you hear me?", loaded.captions.first().translatedEnglish)
+        assertEquals("Calling a doctor for a medical certificate", loaded.intention)
         assertTrue(loaded.hasTranscript)
         assertTrue(loaded.hasRecording)
+
+        // Backward compatibility with legacy JSON records lacking "intention"
+        val legacyParsed = CallHistoryStore.parseJson(
+            """[{"id":"legacy-1","phoneNumber":"123","callerName":null,"direction":"OUTGOING","startedAtMillis":10,"durationSeconds":5,"captions":[],"recordingPath":null}]"""
+        )
+        assertEquals(1, legacyParsed.size)
+        assertNull(legacyParsed.first().intention)
 
         // System CallLog matching within window
         val match = reloaded.findMatchForSystemCall("0277361", 1_700_000_030_000L)

@@ -29,7 +29,8 @@ data class SavedCallRecord(
     val startedAtMillis: Long,
     val durationSeconds: Long,
     val captions: List<SavedCaption>,
-    val recordingPath: String? = null
+    val recordingPath: String? = null,
+    val intention: String? = null
 ) {
     val hasTranscript: Boolean
         get() = captions.any { it.translatedEnglish.isNotBlank() || it.originalSpeech.isNotBlank() }
@@ -139,6 +140,7 @@ class CallHistoryStore(
                         put("durationSeconds", rec.durationSeconds)
                         put("captions", captionsArray)
                         put("recordingPath", rec.recordingPath ?: JSONObject.NULL)
+                        put("intention", rec.intention?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
                     }
                 )
             }
@@ -168,6 +170,11 @@ class CallHistoryStore(
 
                 val callerName = if (obj.isNull("callerName")) null else obj.optString("callerName")
                 val recordingPath = if (obj.isNull("recordingPath")) null else obj.optString("recordingPath")
+                val intention = if (obj.isNull("intention")) {
+                    null
+                } else {
+                    obj.optString("intention").trim().takeIf { it.isNotEmpty() }
+                }
 
                 result.add(
                     SavedCallRecord(
@@ -178,7 +185,8 @@ class CallHistoryStore(
                         startedAtMillis = obj.optLong("startedAtMillis", 0L),
                         durationSeconds = obj.optLong("durationSeconds", 0L),
                         captions = captions,
-                        recordingPath = recordingPath
+                        recordingPath = recordingPath,
+                        intention = intention
                     )
                 )
             }

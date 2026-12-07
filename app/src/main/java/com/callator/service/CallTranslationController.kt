@@ -4,8 +4,11 @@ import android.content.Context
 import com.callator.audio.CallRecorder
 import com.callator.data.AiContextRepository
 import com.callator.data.AiSuggestionEngine
+import com.callator.data.AiSuggestionLanguage
 import com.callator.data.AiSuggestionTone
 import com.callator.data.CallAudioSourceOption
+import com.callator.data.CallDirection
+import com.callator.data.CallIntentionRepository
 import com.callator.data.LiveTranslationEngine
 import com.callator.data.SettingsRepository
 import com.callator.network.ConnectionPhase
@@ -13,6 +16,7 @@ import com.callator.network.LiveCallTranslator
 import com.callator.network.LocalTtsAudioPlayer
 import com.callator.network.OnDeviceReplySuggestionClient
 import com.callator.network.OnDeviceTranslationManager
+import com.callator.network.ReplyPromptSupport
 import com.callator.network.ReplySuggestion
 import com.callator.network.SuggestionResult
 import com.callator.network.TranscriptTurnInput
@@ -58,12 +62,16 @@ data class TranslationUiState(
     val suggestionHistory: List<SuggestionTurnGroup> = emptyList(),
     val isSuggesting: Boolean = false,
     val suggestionError: String? = null,
-    val suggestionSource: String? = null
+    val suggestionSource: String? = null,
+    val activeIntention: String = "",
+    val activeIntentionId: String? = null,
+    val callDirection: CallDirection = CallDirection.INCOMING
 )
 
 data class CallSessionSnapshot(
     val captions: List<CaptionEntry>,
-    val recordingPath: String?
+    val recordingPath: String?,
+    val intention: String? = null
 )
 
 /**
@@ -75,7 +83,8 @@ class CallTranslationController(
     context: Context,
     private val settingsRepository: SettingsRepository,
     private val aiContextRepository: AiContextRepository,
-    private val shizukuAudioBridge: ShizukuAudioBridge,
+    private val shizukuAudioBridge: ShizukuAudioBridge? = null,
+    private val callIntentionRepository: CallIntentionRepository? = null,
     private val onDeviceSuggestionClient: OnDeviceReplySuggestionClient = OnDeviceReplySuggestionClient(),
     private val onDeviceTranslationManager: OnDeviceTranslationManager = OnDeviceTranslationManager(
         onDeviceSuggestionClient
@@ -97,6 +106,7 @@ class CallTranslationController(
     private var shizukuCaptureActive = false
     private var completedRecordingPath: String? = null
     private var lastAutoSuggestedKey: String? = null
+    private var lastOpeningKey: String? = null
 
     init {
         suggestionScope.launch {
@@ -109,7 +119,7 @@ class CallTranslationController(
         }
     }
 
-    fun startNewCallSession() {
+    fun startNewCallSession(direction: CallDirection = CallDirection.INCOMING) {
         synchronized(lock) {
             callSessionId++
             suggestionGenerationSeq++
@@ -117,15 +127,26 @@ class CallTranslationController(
             suggestionJob = null
             completedRecordingPath = null
             lastAutoSuggestedKey = null
-            _uiState.value = TranslationUiState()
+            lastOpeningKey = null
+            _uiState.value = TranslationUiState(callDirection = direction)
         }
         onDeviceTranslationManager.warmupAsync()
+        shizukuAudioBridge?.prewarmService()
         warmupOnDeviceSuggestionsIfNeeded()
+        scheduleOpeningSuggestionIfNeeded(debounceMs = 0L)
     }
 
-    fun onCallActivated() {
+    fun onCallActivated(direction: CallDirection = _uiState.value.callDirection) {
+        synchronized(lock) {
+            if (_uiState.value.callDirection != direction) {
+                lastOpeningKey = null
+                _uiState.value = _uiState.value.copy(callDirection = direction)
+            }
+        }
         onDeviceTranslationManager.warmupAsync()
+        shizukuAudioBridge?.prewarmService()
         warmupOnDeviceSuggestionsIfNeeded()
+        scheduleOpeningSuggestionIfNeeded(debounceMs = 0L)
     }
 
     fun startTranslation() {
@@ -135,13 +156,8 @@ class CallTranslationController(
             val settingsSnapshot = settingsRepository.settings.value
             val audioOption = settingsSnapshot.audioSourceOption
             val translationEngine = settingsSnapshot.translationEngine
-            val preferNanoContext = translationEngine == LiveTranslationEngine.ON_DEVICE_CONTEXT_NANO &&
-                settingsSnapshot.useAiNotesForTranslation
-            val contextNote = if (preferNanoContext) {
-                aiContextRepository.getActiveContextText().trim()
-            } else {
-                ""
-            }
+            val preferNanoContext = translationEngine == LiveTranslationEngine.ON_DEVICE_CONTEXT_NANO
+            val contextNote = resolveTranslationContextNote(settingsSnapshot)
             onDeviceTranslationManager.warmupAsync()
             warmupOnDeviceSuggestionsIfNeeded()
             val client: LiveCallTranslator = onDeviceTranslationManager.createLiveTranslator(
@@ -268,24 +284,96 @@ class CallTranslationController(
 
     fun setAiSuggestionTone(tone: AiSuggestionTone) {
         settingsRepository.setAiSuggestionTone(tone)
-        warmupOnDeviceSuggestionsIfNeeded()
-        val shouldRefresh = synchronized(lock) {
-            settingsRepository.settings.value.aiSuggestionsEnabled && _uiState.value.captions.isNotEmpty()
-        }
-        if (shouldRefresh) {
-            requestSuggestionNow()
-        }
+        refreshSuggestionsAfterSettingChange()
+    }
+
+    fun setAiSuggestionLanguage(language: AiSuggestionLanguage) {
+        settingsRepository.setAiSuggestionLanguage(language)
+        refreshSuggestionsAfterSettingChange()
+    }
+
+    fun setUseAiNotesForTranslation(enabled: Boolean) {
+        settingsRepository.setUseAiNotesForTranslation(enabled)
+        activeClient?.updateContextNote(resolveTranslationContextNote(settingsRepository.settings.value))
+    }
+
+    fun setTranslationEngine(engine: LiveTranslationEngine) {
+        settingsRepository.setTranslationEngine(engine)
+        activeClient?.updateContextNote(resolveTranslationContextNote(settingsRepository.settings.value))
     }
 
     fun selectAiContextProfile(profileId: String) {
         aiContextRepository.selectProfile(profileId)
+        activeClient?.updateContextNote(resolveTranslationContextNote(settingsRepository.settings.value))
+        refreshSuggestionsAfterSettingChange()
+    }
+
+    private fun refreshSuggestionsAfterSettingChange() {
         warmupOnDeviceSuggestionsIfNeeded()
-        val shouldRefresh = synchronized(lock) {
-            settingsRepository.settings.value.aiSuggestionsEnabled && _uiState.value.captions.isNotEmpty()
+        val hasCaptions: Boolean
+        val enabled: Boolean
+        synchronized(lock) {
+            enabled = settingsRepository.settings.value.aiSuggestionsEnabled
+            hasCaptions = _uiState.value.captions.isNotEmpty()
+            if (enabled && !hasCaptions) {
+                lastOpeningKey = null
+            }
         }
-        if (shouldRefresh) {
-            requestSuggestionNow()
+        if (enabled) {
+            if (hasCaptions) {
+                requestSuggestionNow()
+            } else {
+                scheduleOpeningSuggestionIfNeeded(debounceMs = 0L)
+            }
         }
+    }
+
+    fun setCallIntention(
+        intention: String,
+        presetId: String? = null,
+        saveAsPreset: Boolean = false
+    ) {
+        val cleanIntention = intention.trim().take(ReplyPromptSupport.MAX_INTENTION_CHARS)
+        val resolvedPresetId = if (saveAsPreset && cleanIntention.isNotEmpty() && presetId == null) {
+            val shortTitle = cleanIntention.lineSequence().firstOrNull().orEmpty().trim().take(36)
+            callIntentionRepository?.createIntention(
+                title = shortTitle.ifEmpty { "Call Intention" },
+                intentionText = cleanIntention
+            )?.id
+        } else {
+            presetId
+        }
+
+        val captionsSnapshot: List<CaptionEntry>
+        synchronized(lock) {
+            lastOpeningKey = null
+            lastAutoSuggestedKey = null
+            captionsSnapshot = _uiState.value.captions
+            _uiState.value = _uiState.value.copy(
+                activeIntention = cleanIntention,
+                activeIntentionId = resolvedPresetId,
+                suggestionError = null
+            )
+        }
+
+        if (cleanIntention.isNotEmpty() && !settingsRepository.settings.value.aiSuggestionsEnabled) {
+            settingsRepository.setAiSuggestionsEnabled(true)
+            warmupOnDeviceSuggestionsIfNeeded()
+        }
+
+        if (!settingsRepository.settings.value.aiSuggestionsEnabled) {
+            return
+        }
+
+        if (captionsSnapshot.isEmpty()) {
+            scheduleOpeningSuggestionIfNeeded(debounceMs = 0L)
+        } else {
+            scheduleSuggestion(captions = captionsSnapshot, debounceMs = 0L, bypassOpeningCache = false)
+        }
+    }
+
+    fun clearCallIntention() {
+        setCallIntention(intention = "", presetId = null, saveAsPreset = false)
     }
 
     fun startRecording() {
@@ -330,6 +418,7 @@ class CallTranslationController(
                 suggestionGenerationSeq++
                 suggestionJob?.cancel()
                 suggestionJob = null
+                lastOpeningKey = null
                 _uiState.value = _uiState.value.copy(
                     isSuggesting = false,
                     suggestionError = null
@@ -340,6 +429,8 @@ class CallTranslationController(
             val hasCaptions = synchronized(lock) { _uiState.value.captions.isNotEmpty() }
             if (hasCaptions) {
                 requestSuggestionNow()
+            } else {
+                scheduleOpeningSuggestionIfNeeded(debounceMs = 0L)
             }
         }
     }
@@ -348,12 +439,19 @@ class CallTranslationController(
         val snapshotCaptions = synchronized(lock) {
             val caps = _uiState.value.captions
             caps.lastOrNull()?.let { lastAutoSuggestedKey = captionKey(it) }
+            if (caps.isEmpty()) {
+                lastOpeningKey = currentOpeningKeyLocked()
+            }
             caps
         }
         if (!settingsRepository.settings.value.aiSuggestionsEnabled) {
             settingsRepository.setAiSuggestionsEnabled(true)
         }
-        scheduleSuggestion(captions = snapshotCaptions, debounceMs = 0L)
+        scheduleSuggestion(
+            captions = snapshotCaptions,
+            debounceMs = 0L,
+            bypassOpeningCache = snapshotCaptions.isEmpty()
+        )
     }
 
     fun finishCallAndSnapshot(): CallSessionSnapshot {
@@ -372,14 +470,17 @@ class CallTranslationController(
             }
             completedRecordingPath = null
             lastAutoSuggestedKey = null
+            lastOpeningKey = null
             shizukuCaptureActive = false
-            shizukuAudioBridge.stopCapture()
+            shizukuAudioBridge?.stopCapture()
 
             val captionsSnapshot = _uiState.value.captions
+            val intentionSnapshot = _uiState.value.activeIntention.trim().takeIf { it.isNotEmpty() }
             _uiState.value = TranslationUiState()
             return CallSessionSnapshot(
                 captions = captionsSnapshot,
-                recordingPath = savedPath
+                recordingPath = savedPath,
+                intention = intentionSnapshot
             )
         }
     }
@@ -396,6 +497,16 @@ class CallTranslationController(
         }
     }
 
+    internal fun resolveTranslationContextNote(
+        settings: com.callator.data.AppSettings = settingsRepository.settings.value
+    ): String {
+        val useContext = settings.translationEngine == LiveTranslationEngine.ON_DEVICE_CONTEXT_NANO ||
+            settings.useAiNotesForTranslation
+        if (!useContext) return ""
+        val raw = aiContextRepository.getActiveContextText().trim()
+        return if (AiContextRepository.hasPopulatedContent(raw)) raw else ""
+    }
+
     internal fun resolveEffectiveNotepad(): String {
         val raw = aiContextRepository.getActiveContextText()
         return if (AiContextRepository.hasPopulatedContent(raw)) {
@@ -406,12 +517,13 @@ class CallTranslationController(
     }
 
     private fun ensureShizukuCaptureRunning(audioSource: Int) {
+        val bridge = shizukuAudioBridge ?: return
         synchronized(lock) {
             if (shizukuCaptureActive) return
             shizukuCaptureActive = true
         }
 
-        shizukuAudioBridge.startCapture(
+        bridge.startCapture(
             audioSource = audioSource,
             onPcmChunk = { chunk ->
                 val state = _uiState.value
@@ -449,7 +561,7 @@ class CallTranslationController(
         val state = _uiState.value
         if (!state.isTranslating && !state.isRecording && shizukuCaptureActive) {
             shizukuCaptureActive = false
-            shizukuAudioBridge.stopCapture()
+            shizukuAudioBridge?.stopCapture()
         }
     }
 
@@ -597,9 +709,39 @@ class CallTranslationController(
         return words >= MIN_AUTO_SUGGEST_WORDS
     }
 
+    private fun currentOpeningKeyLocked(): String {
+        val settings = settingsRepository.settings.value
+        val profileId = aiContextRepository.state.value.activeProfileId
+        val intention = _uiState.value.activeIntention.trim()
+        val direction = _uiState.value.callDirection
+        return "$profileId|$intention|${direction.name}|${settings.aiSuggestionLanguage.name}|${settings.aiSuggestionTone.name}"
+    }
+
+    private fun scheduleOpeningSuggestionIfNeeded(debounceMs: Long = 0L) {
+        val captionsSnapshot: List<CaptionEntry>
+        synchronized(lock) {
+            val settings = settingsRepository.settings.value
+            captionsSnapshot = _uiState.value.captions
+            if (!settings.aiSuggestionsEnabled || captionsSnapshot.isNotEmpty()) {
+                return
+            }
+            val key = currentOpeningKeyLocked()
+            if (lastOpeningKey == key && (_uiState.value.isSuggesting || _uiState.value.suggestions.isNotEmpty())) {
+                return
+            }
+            lastOpeningKey = key
+        }
+        scheduleSuggestion(
+            captions = captionsSnapshot,
+            debounceMs = debounceMs,
+            bypassOpeningCache = false
+        )
+    }
+
     private fun scheduleSuggestion(
         captions: List<CaptionEntry>,
-        debounceMs: Long
+        debounceMs: Long,
+        bypassOpeningCache: Boolean = false
     ) {
         val requestSeq: Long
         val sessionSnapshot: Long
@@ -630,7 +772,8 @@ class CallTranslationController(
                 executeSuggestionInference(
                     captions = captions,
                     sessionSnapshot = sessionSnapshot,
-                    requestSeq = requestSeq
+                    requestSeq = requestSeq,
+                    bypassOpeningCache = bypassOpeningCache
                 )
             } catch (_: CancellationException) {
                 synchronized(lock) {
@@ -653,7 +796,8 @@ class CallTranslationController(
     private suspend fun executeSuggestionInference(
         captions: List<CaptionEntry>,
         sessionSnapshot: Long,
-        requestSeq: Long
+        requestSeq: Long,
+        bypassOpeningCache: Boolean = false
     ) {
         val settingsSnapshot = settingsRepository.settings.value
         val engine = settingsSnapshot.aiSuggestionEngine
@@ -662,12 +806,15 @@ class CallTranslationController(
         onDeviceSuggestionClient.setPreferFastNpu(engine == AiSuggestionEngine.NANO_FAST)
         val sourceLabel = if (engine == AiSuggestionEngine.NANO_FAST) "Nano Fast" else "Nano Full"
         val notepad = resolveEffectiveNotepad()
+        val activeIntention = synchronized(lock) { _uiState.value.activeIntention }
+        val activeDirection = synchronized(lock) { _uiState.value.callDirection }
+        val isOpeningTurn = captions.isEmpty()
 
-        val turns = if (captions.isEmpty()) {
+        val turns = if (isOpeningTurn) {
             listOf(
                 TranscriptTurnInput(
                     originalSpeech = "",
-                    translatedEnglish = "(Call just connected; caller has not spoken yet. Suggest 2 polite opening replies.)"
+                    translatedEnglish = "(Call just connected; caller has not spoken yet.)"
                 )
             )
         } else {
@@ -681,8 +828,12 @@ class CallTranslationController(
         val latest = turns.last()
         val recent = if (turns.size > 1) turns.dropLast(1) else emptyList()
         val groupId = "sug-$requestSeq"
-        val triggerPrompt = if (captions.isEmpty()) {
-            "Call opening"
+        val triggerPrompt = if (isOpeningTurn) {
+            if (activeIntention.isNotBlank()) {
+                "Opening · ${activeIntention.take(60)}"
+            } else {
+                "Call opening"
+            }
         } else {
             captions.last().let { lastCaption ->
                 lastCaption.translatedEnglish.ifBlank { lastCaption.originalSpeech }
@@ -695,6 +846,10 @@ class CallTranslationController(
             latestTurn = latest,
             language = language,
             tone = tone,
+            callIntention = activeIntention,
+            callDirection = activeDirection,
+            isOpeningTurn = isOpeningTurn,
+            bypassOpeningCache = bypassOpeningCache,
             onPartialSuggestions = { partial ->
                 synchronized(lock) {
                     if (sessionSnapshot == callSessionId &&

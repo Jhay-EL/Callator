@@ -2,6 +2,7 @@ package com.callator.network
 
 import com.callator.data.AiSuggestionLanguage
 import com.callator.data.AiSuggestionTone
+import com.callator.data.CallDirection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -158,5 +159,56 @@ class ReplyPromptSupportTest {
             tone = AiSuggestionTone.BALANCED
         )
         assertTrue(balanced.contains("Match the formality"))
+    }
+
+    @Test
+    fun buildOpeningAndTurnsPromptIncludeAndCapCallIntentionWithoutPollutingPrefix() {
+        val longIntention = "calling a doctor to get a medical certificate because I am sick " + "x".repeat(300)
+        val opening = ReplyPromptSupport.buildOpeningPrompt(longIntention)
+        assertTrue(opening.contains("CALL INTENTION:"))
+        assertTrue(opening.contains("Opening sentence before conversation starts"))
+        val intentionLine = opening.lines().first { it.startsWith("CALL INTENTION:") }
+        assertEquals(
+            "CALL INTENTION: ".length + ReplyPromptSupport.MAX_INTENTION_CHARS,
+            intentionLine.length
+        )
+
+        val noIntentionOpening = ReplyPromptSupport.buildOpeningPrompt("")
+        assertTrue(!noIntentionOpening.contains("CALL INTENTION:"))
+        assertTrue(noIntentionOpening.contains("Opening sentence before conversation starts"))
+
+        val turnsPrompt = ReplyPromptSupport.buildTurnsPrompt(
+            recentTurns = emptyList(),
+            latestTurn = TranscriptTurnInput("Buongiorno, mi dica.", "Good morning, tell me."),
+            callIntention = "requesting a medical certificate"
+        )
+        assertTrue(turnsPrompt.contains("CALL INTENTION: requesting a medical certificate"))
+        assertTrue(turnsPrompt.contains("Good morning, tell me."))
+
+        val prefix = ReplyPromptSupport.buildUnifiedPrefix("Name: John Lloyd Malabanan")
+        assertTrue(!prefix.contains("requesting a medical certificate"))
+    }
+
+    @Test
+    fun systemAndOpeningPromptsEnforceFirstPersonAndCallDirection() {
+        val system = ReplyPromptSupport.buildSystemPrompt(
+            language = AiSuggestionLanguage.BILINGUAL_IT_EN,
+            tone = AiSuggestionTone.BALANCED
+        )
+        assertTrue(system.contains("first person"))
+        assertTrue(system.contains("NEVER act as an AI assistant"))
+        assertTrue(system.contains("third person"))
+
+        val outgoing = ReplyPromptSupport.buildOpeningPrompt(
+            callIntention = "",
+            callDirection = CallDirection.OUTGOING
+        )
+        assertTrue(outgoing.contains("Outgoing call"))
+
+        val incoming = ReplyPromptSupport.buildOpeningPrompt(
+            callIntention = "",
+            callDirection = CallDirection.INCOMING
+        )
+        assertTrue(incoming.contains("Incoming call"))
     }
 }

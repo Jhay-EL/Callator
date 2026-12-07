@@ -4,6 +4,7 @@ import android.os.DeadObjectException
 import android.os.RemoteException
 import com.callator.data.AiSuggestionLanguage
 import com.callator.data.AiSuggestionTone
+import com.callator.data.CallDirection
 import com.google.mlkit.genai.common.DownloadStatus
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.prompt.GenerateContentRequest
@@ -71,6 +72,8 @@ class OnDeviceReplySuggestionClient(
     @Volatile
     private var cachedAvailable: Boolean = false
     @Volatile
+    private var cachedTranslationAvailable: Boolean = false
+    @Volatile
     private var hasWarmedUp: Boolean = false
     @Volatile
     private var activeCacheName: String? = null
@@ -84,6 +87,25 @@ class OnDeviceReplySuggestionClient(
     private var consecutiveTimeouts: Int = 0
     private var downloadJob: Job? = null
     private var warmupJob: Job? = null
+
+    private data class OpeningCacheKey(
+        val prefixHash: Int,
+        val intention: String,
+        val callDirection: CallDirection,
+        val language: AiSuggestionLanguage,
+        val tone: AiSuggestionTone
+    )
+
+    private val openingCacheLock = Any()
+    private val openingCache = object : LinkedHashMap<OpeningCacheKey, List<ReplySuggestion>>(
+        MAX_OPENING_CACHE_ENTRIES + 2,
+        0.75f,
+        true
+    ) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<OpeningCacheKey, List<ReplySuggestion>>?
+        ): Boolean = size > MAX_OPENING_CACHE_ENTRIES
+    }
 
     fun setPreferFastNpu(enabled: Boolean) {
         if (preferFastNpu == enabled) return
@@ -105,10 +127,14 @@ class OnDeviceReplySuggestionClient(
             cachedSupportsSystemPrompt = null
             cachedSupportsExplicitCaching = null
             cachedAvailable = false
+            cachedTranslationAvailable = false
             hasWarmedUp = false
             activeCacheName = null
             activeCachePrefixHash = null
             lastWarmupPrefixHash = null
+        }
+        synchronized(openingCacheLock) {
+            openingCache.clear()
         }
         if (previousSuggestion != null || previousTranslation != null) {
             scope.launch {
@@ -157,6 +183,20 @@ class OnDeviceReplySuggestionClient(
             val selected = createClientWithPreference()
             cachedTranslationModel = selected
             selected
+        }
+    }
+
+    private fun invalidateTranslationModel() {
+        val previousTranslation: GenerativeModel?
+        synchronized(this) {
+            previousTranslation = cachedTranslationModel
+            cachedTranslationModel = null
+            cachedTranslationAvailable = false
+        }
+        if (previousTranslation != null && previousTranslation !== cachedModel) {
+            scope.launch {
+                runCatching { previousTranslation.close() }
+            }
         }
     }
 
@@ -252,7 +292,9 @@ class OnDeviceReplySuggestionClient(
         if (downloadJob?.isActive == true) {
             return@withContext _status.value
         }
-        _status.value = OnDeviceAiStatus.Checking
+        if (_status.value !is OnDeviceAiStatus.Available) {
+            _status.value = OnDeviceAiStatus.Checking
+        }
         val resolved = try {
             when (getOrCreateModel().checkStatus()) {
                 FeatureStatus.AVAILABLE -> {
@@ -511,11 +553,40 @@ class OnDeviceReplySuggestionClient(
         latestTurn: TranscriptTurnInput,
         language: AiSuggestionLanguage = AiSuggestionLanguage.BILINGUAL_IT_EN,
         tone: AiSuggestionTone = AiSuggestionTone.BALANCED,
+        callIntention: String = "",
+        callDirection: CallDirection = CallDirection.INCOMING,
+        isOpeningTurn: Boolean = false,
+        bypassOpeningCache: Boolean = false,
         onPartialSuggestions: (List<ReplySuggestion>) -> Unit = {}
     ): SuggestionResult = withContext(Dispatchers.IO) {
         if (userNotepad.isBlank()) {
             return@withContext SuggestionResult.Error("Add your personal context in AI Notes first.")
         }
+
+        val cleanIntention = callIntention.trim().take(ReplyPromptSupport.MAX_INTENTION_CHARS)
+        val unifiedPrefix = ReplyPromptSupport.buildUnifiedPrefix(
+            userNotepad = userNotepad,
+            language = language,
+            tone = tone
+        )
+        val openingKey = if (isOpeningTurn) {
+            OpeningCacheKey(
+                prefixHash = unifiedPrefix.hashCode(),
+                intention = cleanIntention,
+                callDirection = callDirection,
+                language = language,
+                tone = tone
+            )
+        } else {
+            null
+        }
+        if (openingKey != null && !bypassOpeningCache) {
+            val cachedOpening = synchronized(openingCacheLock) { openingCache[openingKey] }
+            if (!cachedOpening.isNullOrEmpty()) {
+                return@withContext SuggestionResult.Success(cachedOpening)
+            }
+        }
+
         if (downloadJob?.isActive == true) {
             return@withContext SuggestionResult.Error("On-device Gemini Nano is downloading via AICore.")
         }
@@ -567,15 +638,19 @@ class OnDeviceReplySuggestionClient(
                     }
                 }
 
-                val unifiedPrefix = ReplyPromptSupport.buildUnifiedPrefix(
-                    userNotepad = userNotepad,
-                    language = language,
-                    tone = tone
-                )
-                val dynamicTurnsPrompt = ReplyPromptSupport.buildTurnsPrompt(
-                    recentTurns = recentTurns,
-                    latestTurn = latestTurn
-                )
+                val dynamicTurnsPrompt = if (isOpeningTurn) {
+                    ReplyPromptSupport.buildOpeningPrompt(
+                        callIntention = cleanIntention,
+                        callDirection = callDirection
+                    )
+                } else {
+                    ReplyPromptSupport.buildTurnsPrompt(
+                        recentTurns = recentTurns,
+                        latestTurn = latestTurn,
+                        callIntention = cleanIntention,
+                        callDirection = callDirection
+                    )
+                }
                 val cachedContextName = ensureExplicitPrefixCacheLocked(model, unifiedPrefix)
                 lastWarmupPrefixHash = unifiedPrefix.hashCode()
 
@@ -633,6 +708,11 @@ class OnDeviceReplySuggestionClient(
                 if (finalOutcome.suggestions.isEmpty()) {
                     SuggestionResult.Error("On-device AI returned an empty suggestion.")
                 } else {
+                    if (openingKey != null) {
+                        synchronized(openingCacheLock) {
+                            openingCache[openingKey] = finalOutcome.suggestions
+                        }
+                    }
                     SuggestionResult.Success(finalOutcome.suggestions)
                 }
             } catch (ce: CancellationException) {
@@ -737,12 +817,12 @@ class OnDeviceReplySuggestionClient(
         translationMutex.withLock {
             try {
                 val model = getOrCreateTranslationModel()
-                if (!cachedAvailable) {
+                if (!cachedTranslationAvailable) {
                     val status = withTimeoutOrNull(STATUS_TIMEOUT_MS) { model.checkStatus() }
                     if (status != FeatureStatus.AVAILABLE) {
                         return@withLock null
                     }
-                    cachedAvailable = true
+                    cachedTranslationAvailable = true
                 }
 
                 val baseInstruction = "Translate the caller's Italian speech into accurate, natural English. " +
@@ -795,7 +875,7 @@ class OnDeviceReplySuggestionClient(
                 throw ce
             } catch (t: Throwable) {
                 if (isBinderOrServiceFailure(t)) {
-                    invalidateCachedModel()
+                    invalidateTranslationModel()
                 }
                 null
             }
@@ -825,8 +905,9 @@ class OnDeviceReplySuggestionClient(
         private const val CACHE_CREATE_TIMEOUT_MS = 2_500L
         private const val STATUS_TIMEOUT_MS = 3_000L
         private const val AICORE_TIMEOUT_COOLDOWN_MS = 2_500L
-        private const val MAX_TOKENS_BILINGUAL = 84
-        private const val MAX_TOKENS_SINGLE_LANGUAGE = 64
+        private const val MAX_TOKENS_BILINGUAL = 104
+        private const val MAX_TOKENS_SINGLE_LANGUAGE = 72
+        private const val MAX_OPENING_CACHE_ENTRIES = 12
 
         internal fun buildCacheablePrefix(
             userNotepad: String,

@@ -120,7 +120,7 @@ data class AppSettings(
     val autoStartTranslation: Boolean = true,
     val autoRecordCalls: Boolean = false,
     val showOriginalSpeech: Boolean = false,
-    val aiSuggestionsEnabled: Boolean = false,
+    val aiSuggestionsEnabled: Boolean = true,
     val aiSuggestionLanguage: AiSuggestionLanguage = AiSuggestionLanguage.BILINGUAL_IT_EN,
     val aiSuggestionTone: AiSuggestionTone = AiSuggestionTone.BALANCED,
     val aiSuggestionEngine: AiSuggestionEngine = AiSuggestionEngine.NANO_FAST,
@@ -155,7 +155,7 @@ class SettingsRepository(context: Context) {
         val autoStart = prefs.getBoolean(KEY_AUTO_START, true)
         val autoRecord = prefs.getBoolean(KEY_AUTO_RECORD, false)
         val showOriginal = prefs.getBoolean(KEY_SHOW_ORIGINAL, false)
-        val aiSuggestions = prefs.getBoolean(KEY_AI_SUGGESTIONS_ENABLED, false)
+        val aiSuggestions = prefs.getBoolean(KEY_AI_SUGGESTIONS_ENABLED, true)
         val langName = prefs.getString(KEY_AI_SUGGESTION_LANGUAGE, AiSuggestionLanguage.BILINGUAL_IT_EN.name)
         val suggestionLang = AiSuggestionLanguage.entries.firstOrNull { it.name == langName }
             ?: AiSuggestionLanguage.BILINGUAL_IT_EN

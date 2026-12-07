@@ -2,6 +2,7 @@ package com.callator.network
 
 import com.callator.data.AiSuggestionLanguage
 import com.callator.data.AiSuggestionTone
+import com.callator.data.CallDirection
 import org.json.JSONObject
 
 data class ReplySuggestion(
@@ -22,6 +23,7 @@ sealed interface SuggestionResult {
 
 internal object ReplyPromptSupport {
     const val MAX_NOTEPAD_CHARS = 1200
+    const val MAX_INTENTION_CHARS = 180
     private const val MAX_RECENT_TURNS = 3
     private const val MAX_HISTORY_TURN_CHARS = 110
     private const val MAX_LATEST_TURN_CHARS = 240
@@ -41,27 +43,26 @@ internal object ReplyPromptSupport {
             AiSuggestionTone.INFORMAL ->
                 "Use a warm, casual, friendly tone (in Italian use informal 'tu', as when speaking with a friend)."
         }
+        val identityRule = "You ARE the person described in USER NOTEPAD speaking directly in the first person ('I'/'io') on this phone call. " +
+            "NEVER act as an AI assistant, receptionist, or operator, NEVER offer to assist/help the other person unless explicitly part of your role in USER NOTEPAD, " +
+            "and NEVER refer to the user in the third person or offer to connect/transfer the call. " +
+            "Use ONLY facts from USER NOTEPAD for personal details; if missing, reply politely without inventing facts. " +
+            "If CALL INTENTION is provided, align replies with that goal."
         return when (language) {
             AiSuggestionLanguage.BILINGUAL_IT_EN ->
-                "You help the user reply live on an Italian phone call. " +
-                    "Use ONLY facts from USER NOTEPAD for personal details; if missing, reply politely without inventing facts. " +
-                    "$toneRule " +
+                "$identityRule $toneRule " +
                     "Give 1 or 2 brief spoken Italian replies with their English meaning, one per line, strictly as:\n" +
                     "1. <Italian reply> || <English meaning>\n" +
                     "2. <Italian reply> || <English meaning>"
 
             AiSuggestionLanguage.ITALIAN_ONLY ->
-                "You help the user reply live on an Italian phone call. " +
-                    "Use ONLY facts from USER NOTEPAD for personal details; if missing, reply politely without inventing facts. " +
-                    "$toneRule " +
+                "$identityRule $toneRule " +
                     "Give 1 or 2 brief spoken Italian replies ONLY (no English, no quotes), one per line:\n" +
                     "1. <Italian reply>\n" +
                     "2. <Italian reply>"
 
             AiSuggestionLanguage.ENGLISH_ONLY ->
-                "You help the user reply live on a phone call. " +
-                    "Use ONLY facts from USER NOTEPAD for personal details; if missing, reply politely without inventing facts. " +
-                    "$toneRule " +
+                "$identityRule $toneRule " +
                     "Give 1 or 2 brief spoken English replies ONLY (no Italian, no quotes), one per line:\n" +
                     "1. <English reply>\n" +
                     "2. <English reply>"
@@ -83,10 +84,48 @@ internal object ReplyPromptSupport {
         tone: AiSuggestionTone = AiSuggestionTone.BALANCED
     ): String = "${buildSystemPrompt(language, tone)}\n\n${buildNotepadPrefix(userNotepad)}\n\n"
 
+    private fun directionInstruction(direction: CallDirection): String = when (direction) {
+        CallDirection.OUTGOING ->
+            "CALL DIRECTION: Outgoing call (you placed this call to the other person)."
+        CallDirection.INCOMING ->
+            "CALL DIRECTION: Incoming call (the other person called you)."
+    }
+
+    fun buildOpeningPrompt(
+        callIntention: String = "",
+        callDirection: CallDirection = CallDirection.INCOMING
+    ): String = buildString {
+        append(directionInstruction(callDirection))
+        append('\n')
+        val cleanIntention = callIntention.trim().take(MAX_INTENTION_CHARS)
+        if (cleanIntention.isNotEmpty()) {
+            append("CALL INTENTION: ")
+            append(cleanIntention)
+            append('\n')
+            append(
+                "TURN: Opening sentence before conversation starts. " +
+                    "Speak in first person ('I'/'io'), greet briefly, state your name if in USER NOTEPAD, and state this intention concisely."
+            )
+        } else if (callDirection == CallDirection.OUTGOING) {
+            append(
+                "TURN: Opening sentence before conversation starts (outgoing call answered). " +
+                    "Speak in first person ('I'/'io'): give 1-2 brief polite greetings introducing yourself if relevant (never ask 'how can I help you')."
+            )
+        } else {
+            append(
+                "TURN: Opening sentence before conversation starts (answering incoming call). " +
+                    "Speak in first person ('I'/'io'): give 1-2 brief natural phone greetings (e.g., 'Pronto?')."
+            )
+        }
+    }
+
     fun buildTurnsPrompt(
         recentTurns: List<TranscriptTurnInput>,
-        latestTurn: TranscriptTurnInput
+        latestTurn: TranscriptTurnInput,
+        callIntention: String = "",
+        callDirection: CallDirection = CallDirection.INCOMING
     ): String {
+        val cleanIntention = callIntention.trim().take(MAX_INTENTION_CHARS)
         val transcriptBlock = recentTurns
             .takeLast(MAX_RECENT_TURNS)
             .mapIndexedNotNull { idx, turn ->
@@ -107,7 +146,20 @@ internal object ReplyPromptSupport {
             }
         }.trim()
 
-        return "RECENT CALLER TURNS:\n$transcriptBlock\n\nLATEST CALLER UTTERANCE:\n$latestBlock"
+        return buildString {
+            append(directionInstruction(callDirection))
+            append('\n')
+            if (cleanIntention.isNotEmpty()) {
+                append("CALL INTENTION: ")
+                append(cleanIntention)
+                append('\n')
+            }
+            append('\n')
+            append("RECENT CALLER TURNS:\n")
+            append(transcriptBlock)
+            append("\n\nLATEST CALLER UTTERANCE:\n")
+            append(latestBlock)
+        }
     }
 
     /**
