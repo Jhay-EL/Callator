@@ -1,7 +1,11 @@
 package com.callator.service
 
 import android.content.Context
+import android.media.AudioManager
+import android.media.MediaRecorder
+import android.util.Log
 import com.callator.audio.CallRecorder
+import com.callator.audio.PcmAudioUtils
 import com.callator.data.AiContextRepository
 import com.callator.data.AiSuggestionEngine
 import com.callator.data.AiSuggestionLanguage
@@ -68,6 +72,7 @@ data class TranslationUiState(
     val activeIntention: String = "",
     val activeIntentionId: String? = null,
     val callDirection: CallDirection = CallDirection.INCOMING,
+    val audioWarning: String? = null,
 )
 
 data class CallSessionSnapshot(
@@ -94,6 +99,9 @@ class CallTranslationController(
     private val localTtsAudioPlayer: LocalTtsAudioPlayer? = null,
 ) {
     private val recorder = CallRecorder(context)
+    private val audioManager = runCatching {
+        context.getSystemService(AudioManager::class.java)
+    }.getOrNull()
     private val suggestionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private var activeClient: LiveCallTranslator? = null
@@ -106,6 +114,10 @@ class CallTranslationController(
 
     private val lock = Any()
     private var shizukuCaptureActive = false
+    private var activeCaptureAudioSource = settingsRepository.settings.value.audioSourceOption.audioSource
+    private var silentCaptureMs = 0L
+    private var hasReceivedAudioSignal = false
+    private var triedVoiceCallFallback = false
     private var completedRecordingPath: String? = null
     private var lastAutoSuggestedKey: String? = null
     private var lastOpeningKey: String? = null
@@ -132,6 +144,9 @@ class CallTranslationController(
             lastAutoSuggestedKey = null
             lastOpeningKey = null
             spokenTtsSegmentIds.clear()
+            silentCaptureMs = 0L
+            hasReceivedAudioSignal = false
+            triedVoiceCallFallback = false
             _uiState.value = TranslationUiState(callDirection = direction)
         }
         onDeviceTranslationManager.warmupAsync()
@@ -170,12 +185,16 @@ class CallTranslationController(
             localTtsAudioPlayer?.setEnabled(settingsSnapshot.localTtsPlaybackEnabled)
             activeClient?.disconnect()
             activeClient = client
+            silentCaptureMs = 0L
+            hasReceivedAudioSignal = false
+            triedVoiceCallFallback = false
 
             _uiState.value = _uiState.value.copy(
                 isTranslating = true,
                 phase = ConnectionPhase.CONNECTING,
                 statusNote = "Preparing ${translationEngine.shortLabel} (${audioOption.label})...",
                 errorMessage = null,
+                audioWarning = null,
             )
 
             client.connect(
@@ -271,6 +290,7 @@ class CallTranslationController(
                 isTranslating = false,
                 phase = ConnectionPhase.DISCONNECTED,
                 statusNote = null,
+                audioWarning = null,
                 isSuggesting = false,
             )
             stopShizukuIfIdleLocked()
@@ -478,7 +498,11 @@ class CallTranslationController(
             lastOpeningKey = null
             spokenTtsSegmentIds.clear()
             shizukuCaptureActive = false
+            silentCaptureMs = 0L
+            hasReceivedAudioSignal = false
+            triedVoiceCallFallback = false
             shizukuAudioBridge?.stopCapture()
+            onDeviceTranslationManager.releaseCallWarmup()
 
             val captionsSnapshot = _uiState.value.captions
             val intentionSnapshot = _uiState.value.activeIntention.trim().takeIf { it.isNotEmpty() }
@@ -528,11 +552,17 @@ class CallTranslationController(
         synchronized(lock) {
             if (shizukuCaptureActive) return
             shizukuCaptureActive = true
+            activeCaptureAudioSource = audioSource
         }
 
+        startShizukuBridgeCapture(bridge, audioSource)
+    }
+
+    private fun startShizukuBridgeCapture(bridge: ShizukuAudioBridge, audioSource: Int) {
         bridge.startCapture(
             audioSource = audioSource,
             onPcmChunk = { chunk ->
+                inspectIncomingAudioChunk(chunk)
                 val (isTranslating, isRecording, phase) = _uiState.value
                 if (isTranslating && (phase == ConnectionPhase.READY)) {
                     activeClient?.sendPcm16kChunk(chunk)
@@ -556,8 +586,92 @@ class CallTranslationController(
                     phase = ConnectionPhase.ERROR,
                     statusNote = null,
                     errorMessage = error,
+                    audioWarning = null,
                     recordingError = if (wasRecording) error else _uiState.value.recordingError,
                 )
+            }
+        }
+    }
+
+    internal fun setTranslationReadyForTest() {
+        synchronized(lock) {
+            silentCaptureMs = 0L
+            hasReceivedAudioSignal = false
+            triedVoiceCallFallback = false
+            _uiState.value = _uiState.value.copy(
+                isTranslating = true,
+                phase = ConnectionPhase.READY,
+                audioWarning = null,
+            )
+        }
+    }
+
+    internal fun inspectIncomingAudioChunk(
+        chunk: ByteArray,
+        audioModeOverride: Int? = null,
+    ) {
+        val bytesPerSecond = CallRecorder.SAMPLE_RATE_HZ * 2
+        val chunkDurationMs = (chunk.size * 1000L) / bytesPerSecond
+        if (chunkDurationMs <= 0L) return
+
+        val (peakAbs, _) = PcmAudioUtils.computePcm16Stats(chunk)
+        var switchSourceToVoiceCall = false
+
+        synchronized(lock) {
+            if (peakAbs > SILENT_PEAK_THRESHOLD) {
+                if (!hasReceivedAudioSignal || (_uiState.value.audioWarning != null) || (silentCaptureMs > 0L)) {
+                    hasReceivedAudioSignal = true
+                    silentCaptureMs = 0L
+                    if (_uiState.value.audioWarning != null) {
+                        _uiState.value = _uiState.value.copy(audioWarning = null)
+                    }
+                }
+                return
+            }
+
+            val state = _uiState.value
+            if (!state.isTranslating || (state.phase != ConnectionPhase.READY) || hasReceivedAudioSignal) {
+                return
+            }
+
+            silentCaptureMs += chunkDurationMs
+            if (silentCaptureMs < SILENT_AUDIO_ALERT_MS) return
+
+            val mode = audioModeOverride ?: runCatching { audioManager?.mode }.getOrNull()
+            val isVoipMode = mode == AudioManager.MODE_IN_COMMUNICATION
+            val canAutoFallbackToVoiceCall = !isVoipMode &&
+                !triedVoiceCallFallback &&
+                (activeCaptureAudioSource == CallAudioSourceOption.VOICE_DOWNLINK.audioSource) &&
+                (shizukuAudioBridge != null)
+
+            if (canAutoFallbackToVoiceCall) {
+                triedVoiceCallFallback = true
+                silentCaptureMs = 0L
+                activeCaptureAudioSource = MediaRecorder.AudioSource.VOICE_CALL
+                switchSourceToVoiceCall = true
+                _uiState.value = state.copy(
+                    audioWarning = "VOICE_DOWNLINK captured silence; switched to VOICE_CALL fallback.",
+                )
+            } else if (state.audioWarning == null) {
+                val warning = if (isVoipMode) {
+                    "No caller audio detected — this call is using Wi-Fi Calling / VoIP (voip_rx), which bypasses telephony downlink capture. Disable Wi-Fi Calling for cellular captions."
+                } else {
+                    "No caller audio detected from VOICE_DOWNLINK. Try switching to VOICE_CALL below or in Settings."
+                }
+                Log.w(TAG, "Silent capture for ${silentCaptureMs}ms (mode=$mode source=$activeCaptureAudioSource)")
+                _uiState.value = state.copy(audioWarning = warning)
+            }
+        }
+
+        if (switchSourceToVoiceCall) {
+            Log.i(TAG, "Auto-switching Shizuku capture from VOICE_DOWNLINK to VOICE_CALL")
+            suggestionScope.launch {
+                val bridge = shizukuAudioBridge ?: return@launch
+                val activeSource = synchronized(lock) {
+                    if (!shizukuCaptureActive) return@launch
+                    activeCaptureAudioSource
+                }
+                startShizukuBridgeCapture(bridge, activeSource)
             }
         }
     }
@@ -566,7 +680,11 @@ class CallTranslationController(
         val (isTranslating, isRecording) = _uiState.value
         if (!isTranslating && !isRecording && shizukuCaptureActive) {
             shizukuCaptureActive = false
+            silentCaptureMs = 0L
+            hasReceivedAudioSignal = false
+            triedVoiceCallFallback = false
             shizukuAudioBridge?.stopCapture()
+            onDeviceTranslationManager.releaseCallWarmup()
         }
     }
 
@@ -924,6 +1042,9 @@ class CallTranslationController(
     }
 
     internal companion object {
+        const val TAG = "CallTransCtrl"
+        const val SILENT_PEAK_THRESHOLD = 12
+        const val SILENT_AUDIO_ALERT_MS = 2_600L
         const val MIN_AUTO_SUGGEST_WORDS = 2
         val AUTO_SUGGEST_COALESCE = 250.milliseconds
         val QUESTION_COALESCE = 60.milliseconds

@@ -3,6 +3,7 @@ package com.callator.service
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import android.media.AudioManager
 import com.callator.data.AiContextRepository
 import com.callator.data.AiSuggestionEngine
 import com.callator.data.AiSuggestionLanguage
@@ -367,6 +368,43 @@ class CallTranslationControllerTest {
         )
         assertTrue(controller.uiState.value.captions[0].isFinal)
         assertEquals(1, inferenceCount.get())
+    }
+
+    @Test
+    fun sustainedSilentChunksSurfaceVoipWarningAndClearWhenAudioArrives() {
+        val context = createTestContext(tempFolder.root)
+        val settingsRepo = SettingsRepository(context)
+        val aiContextRepo = AiContextRepository(File(tempFolder.root, "ai_context/profiles.json"))
+        val suggestionClient = OnDeviceReplySuggestionClient()
+        val controller = CallTranslationController(
+            context = context,
+            settingsRepository = settingsRepo,
+            aiContextRepository = aiContextRepo,
+            shizukuAudioBridge = null,
+            onDeviceSuggestionClient = suggestionClient,
+            onDeviceTranslationManager = OnDeviceTranslationManager(suggestionClient),
+        )
+        controller.setTranslationReadyForTest()
+
+        // 40ms silent PCM16 chunks at 16 kHz = 1280 bytes; 70 chunks = 2800ms (> 2600ms threshold)
+        val silentChunk = ByteArray(1280)
+        repeat(70) {
+            controller.inspectIncomingAudioChunk(
+                chunk = silentChunk,
+                audioModeOverride = AudioManager.MODE_IN_COMMUNICATION,
+            )
+        }
+
+        val warning = controller.uiState.value.audioWarning.orEmpty()
+        assertTrue("Expected Wi-Fi Calling / VoIP warning, got: $warning", warning.contains("Wi-Fi Calling"))
+
+        // Non-silent PCM sample clears warning immediately
+        val nonSilentChunk = ByteArray(1280).apply {
+            this[0] = 0x00
+            this[1] = 0x04 // sample = 1024
+        }
+        controller.inspectIncomingAudioChunk(nonSilentChunk)
+        assertNull(controller.uiState.value.audioWarning)
     }
 
     private fun createTestContext(rootDir: File): Context {
