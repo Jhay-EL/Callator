@@ -123,6 +123,15 @@ class ShizukuAudioBridge(private val context: Context) {
         }
     }
 
+    fun prewarmService() {
+        if (refreshStatus() != ShizukuStatus.READY) return
+        val existing = remoteService
+        if (existing != null && existing.asBinder().pingBinder()) return
+        runCatching {
+            Shizuku.bindUserService(userServiceArgs, serviceConnection)
+        }
+    }
+
     fun startCapture(
         audioSource: Int,
         onPcmChunk: (ByteArray) -> Unit,

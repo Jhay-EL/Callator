@@ -24,6 +24,8 @@ class CallTranslationService : Service() {
     private val controller: CallTranslationController
         get() = (application as CallatorApplication).translationController
 
+    private var hasPromotedForeground = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -40,8 +42,12 @@ class CallTranslationService : Service() {
             }
 
             ACTION_START_RECORDING -> {
-                startForegroundCompat()
+                val fgOk = startForegroundCompat()
                 controller.startRecording()
+                if (!fgOk) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
             }
 
             ACTION_STOP_RECORDING -> {
@@ -52,29 +58,38 @@ class CallTranslationService : Service() {
 
             ACTION_STOP_ALL -> {
                 controller.finishCallAndSnapshot()
+                hasPromotedForeground = false
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
             }
 
             else -> {
-                startForegroundCompat()
+                val fgOk = startForegroundCompat()
                 controller.startTranslation()
+                if (!fgOk) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
             }
         }
         return START_STICKY
     }
 
     override fun onDestroy() {
-        val state = controller.uiState.value
-        if (state.isTranslating) controller.stopTranslation()
-        if (state.isRecording) controller.stopRecording()
+        if (hasPromotedForeground) {
+            val state = controller.uiState.value
+            if (state.isTranslating) controller.stopTranslation()
+            if (state.isRecording) controller.stopRecording()
+        }
+        hasPromotedForeground = false
         super.onDestroy()
     }
 
     private fun stopSelfIfIdle() {
         val state = controller.uiState.value
         if (!state.isTranslating && !state.isRecording) {
+            hasPromotedForeground = false
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         } else {
@@ -83,17 +98,23 @@ class CallTranslationService : Service() {
         }
     }
 
-    private fun startForegroundCompat() {
+    private fun startForegroundCompat(): Boolean {
         val notification = buildNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        val promoted = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        }.isSuccess
+        if (promoted) {
+            hasPromotedForeground = true
         }
+        return promoted
     }
 
     private fun buildNotification(): Notification {
@@ -156,17 +177,37 @@ class CallTranslationService : Service() {
         private const val ACTION_STOP_ALL = "com.callator.action.STOP_ALL"
 
         fun start(context: Context) {
-            val intent = Intent(context, CallTranslationService::class.java).apply {
-                action = ACTION_START_TRANSLATION
-            }
-            ContextCompat.startForegroundService(context, intent)
+            val app = context.applicationContext as? CallatorApplication
+            startForegroundServiceOrFallback(
+                context = context,
+                action = ACTION_START_TRANSLATION,
+                fallback = { app?.translationController?.startTranslation() }
+            )
         }
 
         fun startRecording(context: Context) {
+            val app = context.applicationContext as? CallatorApplication
+            startForegroundServiceOrFallback(
+                context = context,
+                action = ACTION_START_RECORDING,
+                fallback = { app?.translationController?.startRecording() }
+            )
+        }
+
+        private fun startForegroundServiceOrFallback(
+            context: Context,
+            action: String,
+            fallback: () -> Unit
+        ) {
             val intent = Intent(context, CallTranslationService::class.java).apply {
-                action = ACTION_START_RECORDING
+                this.action = action
             }
-            ContextCompat.startForegroundService(context, intent)
+            val started = runCatching {
+                ContextCompat.startForegroundService(context, intent)
+            }.isSuccess
+            if (!started) {
+                fallback()
+            }
         }
 
         fun stopRecording(context: Context) {
