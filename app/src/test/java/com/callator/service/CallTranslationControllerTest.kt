@@ -312,6 +312,63 @@ class CallTranslationControllerTest {
         assertEquals(CallDirection.OUTGOING, controller.uiState.value.callDirection)
     }
 
+    @Test
+    fun phaseTwoRefinementUpdatesCaptionInPlaceWithoutDuplicateSuggestions() = runBlocking {
+        val inferenceCount = AtomicInteger(0)
+        val fakeModel = createFakeModel(
+            streamChunks = listOf("1. Certo, sono disponibile domani. || Sure, I am available tomorrow."),
+            onGenerateRequest = { inferenceCount.incrementAndGet() }
+        )
+        val context = createTestContext(tempFolder.root)
+        val settingsRepo = SettingsRepository(context).apply {
+            setAiSuggestionsEnabled(true)
+        }
+        val aiContextRepo = AiContextRepository(File(tempFolder.root, "ai_context/profiles.json"))
+        val suggestionClient = OnDeviceReplySuggestionClient(modelProvider = { fakeModel })
+        val controller = CallTranslationController(
+            context = context,
+            settingsRepository = settingsRepo,
+            aiContextRepository = aiContextRepo,
+            shizukuAudioBridge = null,
+            onDeviceSuggestionClient = suggestionClient,
+            onDeviceTranslationManager = OnDeviceTranslationManager(suggestionClient)
+        )
+
+        // Phase 1: Instant caption while deferring TTS for accurate Phase 2 refinement
+        controller.upsertCaptionSegment(
+            segmentId = "local-1",
+            originalSpeech = "La chiamo per confermare l'appuntamento di domani.",
+            translatedEnglish = "I call her to confirm tomorrow's appointment.",
+            isTurnComplete = true,
+            deferTts = true
+        )
+
+        val deadline = System.currentTimeMillis() + 3000L
+        while (inferenceCount.get() == 0 && System.currentTimeMillis() < deadline) {
+            delay(20)
+        }
+        assertEquals(1, inferenceCount.get())
+        assertEquals(1, controller.uiState.value.captions.size)
+
+        // Phase 2: Async Nano refinement updates English translation in place and clears deferTts
+        controller.upsertCaptionSegment(
+            segmentId = "local-1",
+            originalSpeech = "La chiamo per confermare l'appuntamento di domani.",
+            translatedEnglish = "I'm calling you to confirm tomorrow's appointment.",
+            isTurnComplete = true,
+            deferTts = false
+        )
+        delay(250)
+
+        assertEquals(1, controller.uiState.value.captions.size)
+        assertEquals(
+            "I'm calling you to confirm tomorrow's appointment.",
+            controller.uiState.value.captions[0].translatedEnglish
+        )
+        assertTrue(controller.uiState.value.captions[0].isFinal)
+        assertEquals(1, inferenceCount.get())
+    }
+
     private fun createTestContext(rootDir: File): Context {
         val map = HashMap<String, Any?>()
         val editor = object : SharedPreferences.Editor {

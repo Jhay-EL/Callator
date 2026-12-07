@@ -16,7 +16,8 @@ interface TranslatorListener {
         segmentId: String,
         originalSpeech: String? = null,
         translatedEnglish: String? = null,
-        isTurnComplete: Boolean = false
+        isTurnComplete: Boolean = false,
+        deferTts: Boolean = false,
     ) {}
 }
 
@@ -24,7 +25,7 @@ interface LiveCallTranslator {
     fun connect(
         targetLanguageCode: String = "en",
         contextNote: String = "",
-        listener: TranslatorListener
+        listener: TranslatorListener,
     )
 
     fun updateContextNote(contextNote: String) {}

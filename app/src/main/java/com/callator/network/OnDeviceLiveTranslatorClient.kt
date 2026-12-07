@@ -2,7 +2,7 @@ package com.callator.network
 
 import android.os.ParcelFileDescriptor
 import com.callator.audio.CallRecorder
-import com.callator.audio.PcmAudioUtils
+import com.callator.audio.PcmAudioConditioner
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.common.model.RemoteModelManager
@@ -44,14 +44,14 @@ sealed interface OnDeviceLocalStatus {
     data object Checking : OnDeviceLocalStatus
     data class Ready(
         val asrModeLabel: String,
-        val translatorLabel: String
+        val translatorLabel: String,
     ) : OnDeviceLocalStatus
 
     data class Downloadable(val summary: String) : OnDeviceLocalStatus
     data class Downloading(
         val summary: String,
         val totalBytes: Long?,
-        val downloadedBytes: Long
+        val downloadedBytes: Long,
     ) : OnDeviceLocalStatus
 
     data class Unavailable(val reason: String) : OnDeviceLocalStatus
@@ -63,7 +63,7 @@ sealed interface OnDeviceLocalStatus {
  * offline text translation (ML Kit Translate IT->EN + Gemini Nano when available).
  */
 class OnDeviceTranslationManager(
-    private val onDeviceSuggestionClient: OnDeviceReplySuggestionClient
+    private val onDeviceSuggestionClient: OnDeviceReplySuggestionClient,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var prepareJob: Job? = null
@@ -79,7 +79,7 @@ class OnDeviceTranslationManager(
         val mode: Int,
         val modeLabel: String,
         val featureStatus: Int,
-        val recognizer: SpeechRecognizer
+        val recognizer: SpeechRecognizer,
     )
 
     private fun getOrCreateMlKitTranslator(): Translator {
@@ -89,7 +89,7 @@ class OnDeviceTranslationManager(
                 TranslatorOptions.Builder()
                     .setSourceLanguage(TranslateLanguage.ITALIAN)
                     .setTargetLanguage(TranslateLanguage.ENGLISH)
-                    .build()
+                    .build(),
             ).also { cachedMlKitTranslator = it }
         }
     }
@@ -110,7 +110,7 @@ class OnDeviceTranslationManager(
                 mode = SpeechRecognizerOptions.Mode.MODE_ADVANCED,
                 modeLabel = "Speech (Advanced)",
                 featureStatus = advStatus,
-                recognizer = advanced
+                recognizer = advanced,
             )
         }
 
@@ -122,7 +122,7 @@ class OnDeviceTranslationManager(
                 mode = SpeechRecognizerOptions.Mode.MODE_BASIC,
                 modeLabel = "Speech (Basic)",
                 featureStatus = basicStatus,
-                recognizer = basic
+                recognizer = basic,
             )
         }
 
@@ -132,7 +132,7 @@ class OnDeviceTranslationManager(
                 mode = SpeechRecognizerOptions.Mode.MODE_ADVANCED,
                 modeLabel = "Speech (Advanced)",
                 featureStatus = advStatus,
-                recognizer = advanced
+                recognizer = advanced,
             )
         }
         runCatching { advanced.close() }
@@ -142,7 +142,7 @@ class OnDeviceTranslationManager(
                 mode = SpeechRecognizerOptions.Mode.MODE_BASIC,
                 modeLabel = "Speech (Basic)",
                 featureStatus = basicStatus,
-                recognizer = basic
+                recognizer = basic,
             )
         }
         runCatching { basic.close() }
@@ -169,19 +169,19 @@ class OnDeviceTranslationManager(
             prepareJob = null
             refreshJob?.cancel()
             refreshJob = null
-        } else if (refreshJob?.isActive == true || prepareJob?.isActive == true) {
+        } else if ((refreshJob?.isActive == true) || (prepareJob?.isActive == true)) {
             return
         }
         refreshJob = scope.launch { refreshStatus(ignoreActivePrepareJob = force) }
     }
 
     suspend fun refreshStatus(
-        ignoreActivePrepareJob: Boolean = false
+        ignoreActivePrepareJob: Boolean = false,
     ): OnDeviceLocalStatus = withContext(Dispatchers.IO) {
-        if (!ignoreActivePrepareJob && prepareJob?.isActive == true) {
+        if (!ignoreActivePrepareJob && (prepareJob?.isActive == true)) {
             return@withContext _status.value
         }
-        if (ignoreActivePrepareJob || _status.value !is OnDeviceLocalStatus.Ready) {
+        if (ignoreActivePrepareJob || (_status.value !is OnDeviceLocalStatus.Ready)) {
             _status.value = OnDeviceLocalStatus.Checking
         }
 
@@ -196,16 +196,16 @@ class OnDeviceTranslationManager(
 
             when {
                 asr == null -> OnDeviceLocalStatus.Unavailable(
-                    "On-device speech recognition is unavailable on this device (requires Google Speech Services / AICore)."
+                    "On-device speech recognition is unavailable on this device (requires Google Speech Services / AICore).",
                 )
 
                 asrStatus == FeatureStatus.DOWNLOADING -> OnDeviceLocalStatus.Downloading(
                     summary = "Downloading on-device Italian speech model...",
                     totalBytes = null,
-                    downloadedBytes = 0L
+                    downloadedBytes = 0L,
                 )
 
-                asrStatus == FeatureStatus.DOWNLOADABLE || !translateDownloaded -> {
+                (asrStatus == FeatureStatus.DOWNLOADABLE) || !translateDownloaded -> {
                     val missing = buildList {
                         if (asrStatus == FeatureStatus.DOWNLOADABLE) add("Italian Speech ($asrLabel)")
                         if (!translateDownloaded) add("Offline IT→EN pack (~30 MB)")
@@ -221,12 +221,12 @@ class OnDeviceTranslationManager(
                     }
                     OnDeviceLocalStatus.Ready(
                         asrModeLabel = asrLabel,
-                        translatorLabel = translatorLabel
+                        translatorLabel = translatorLabel,
                     )
                 }
 
                 else -> OnDeviceLocalStatus.Unavailable(
-                    "On-device speech recognition is currently unavailable."
+                    "On-device speech recognition is currently unavailable.",
                 )
             }
         } catch (ce: CancellationException) {
@@ -252,7 +252,7 @@ class OnDeviceTranslationManager(
             val asr = probeAsr()
             if (asr == null) {
                 val unavailable = OnDeviceLocalStatus.Unavailable(
-                    "On-device speech recognition is unavailable on this device."
+                    "On-device speech recognition is unavailable on this device.",
                 )
                 _status.value = unavailable
                 return@withContext unavailable
@@ -265,7 +265,7 @@ class OnDeviceTranslationManager(
                     _status.value = OnDeviceLocalStatus.Downloading(
                         summary = "Downloading ${asr.modeLabel} (Italian)...",
                         totalBytes = null,
-                        downloadedBytes = 0L
+                        downloadedBytes = 0L,
                     )
                     asr.recognizer.download().collect { dl ->
                         when (dl) {
@@ -274,7 +274,7 @@ class OnDeviceTranslationManager(
                                 _status.value = OnDeviceLocalStatus.Downloading(
                                     summary = "Downloading ${asr.modeLabel} (Italian)...",
                                     totalBytes = totalBytes,
-                                    downloadedBytes = 0L
+                                    downloadedBytes = 0L,
                                 )
                             }
 
@@ -282,7 +282,7 @@ class OnDeviceTranslationManager(
                                 _status.value = OnDeviceLocalStatus.Downloading(
                                     summary = "Downloading ${asr.modeLabel} (Italian)...",
                                     totalBytes = totalBytes,
-                                    downloadedBytes = dl.totalBytesDownloaded
+                                    downloadedBytes = dl.totalBytesDownloaded,
                                 )
                             }
 
@@ -306,7 +306,7 @@ class OnDeviceTranslationManager(
                 _status.value = OnDeviceLocalStatus.Downloading(
                     summary = "Downloading offline IT→EN translation pack...",
                     totalBytes = null,
-                    downloadedBytes = 0L
+                    downloadedBytes = 0L,
                 )
                 getOrCreateMlKitTranslator()
                     .downloadModelIfNeeded(DownloadConditions.Builder().build())
@@ -315,7 +315,7 @@ class OnDeviceTranslationManager(
 
             if (asrDeferred) {
                 val deferredErr = OnDeviceLocalStatus.Error(
-                    "Speech model download was deferred by system services. Check network/Wi-Fi and tap Refresh."
+                    "Speech model download was deferred by system services. Check network/Wi-Fi and tap Refresh.",
                 )
                 _status.value = deferredErr
                 deferredErr
@@ -331,38 +331,41 @@ class OnDeviceTranslationManager(
         }
     }
 
-    internal suspend fun acquireReadyRecognizer(): Result<Pair<SpeechRecognizer, String>> {
-        val asr = probeAsr()
+    internal suspend fun acquireReadyRecognizer(): Result<SpeechRecognizer> {
+        val (_, _, featureStatus, speechRecognizer) = probeAsr()
             ?: return Result.failure(
-                IllegalStateException("On-device speech recognition is unavailable on this device.")
+                IllegalStateException("On-device speech recognition is unavailable on this device."),
             )
-        if (asr.featureStatus == FeatureStatus.AVAILABLE) {
-            return Result.success(asr.recognizer to asr.modeLabel)
+        if (featureStatus == FeatureStatus.AVAILABLE) {
+            return Result.success(speechRecognizer)
         }
-        if (asr.featureStatus == FeatureStatus.DOWNLOADABLE) {
+        if (featureStatus == FeatureStatus.DOWNLOADABLE) {
             return try {
-                asr.recognizer.download().collect { dl ->
-                    if (dl is DownloadStatus.DownloadFailed) throw dl.e
+                speechRecognizer.download().collect { dl ->
+                    when (dl) {
+                        is DownloadStatus.DownloadFailed -> throw dl.e
+                        else -> Unit
+                    }
                 }
-                if (asr.recognizer.checkStatus() == FeatureStatus.AVAILABLE) {
-                    Result.success(asr.recognizer to asr.modeLabel)
+                if (speechRecognizer.checkStatus() == FeatureStatus.AVAILABLE) {
+                    Result.success(speechRecognizer)
                 } else {
-                    runCatching { asr.recognizer.close() }
+                    runCatching { speechRecognizer.close() }
                     Result.failure(
-                        IllegalStateException("On-device speech model download deferred. Open Settings → Live Translation to finish.")
+                        IllegalStateException("On-device speech model download deferred. Open Settings → Live Translation to finish."),
                     )
                 }
             } catch (ce: CancellationException) {
-                runCatching { asr.recognizer.close() }
+                runCatching { speechRecognizer.close() }
                 throw ce
             } catch (t: Throwable) {
-                runCatching { asr.recognizer.close() }
+                runCatching { speechRecognizer.close() }
                 Result.failure(t)
             }
         }
-        runCatching { asr.recognizer.close() }
+        runCatching { speechRecognizer.close() }
         return Result.failure(
-            IllegalStateException("On-device speech model is currently downloading. Try again in a moment.")
+            IllegalStateException("On-device speech model is currently downloading. Try again in a moment."),
         )
     }
 
@@ -384,62 +387,100 @@ class OnDeviceTranslationManager(
             return Result.success(Unit)
         }
         return Result.failure(
-            IllegalStateException("Offline IT→EN translation model isn't ready. Open Settings → Live Translation to download it.")
+            IllegalStateException("Offline IT→EN translation model isn't ready. Open Settings → Live Translation to download it."),
         )
     }
 
     internal suspend fun translatePartialToEnglish(
         italianText: String,
-        contextNote: String = ""
+        contextNote: String = "",
+        entityHints: List<String> = emptyList(),
     ): String {
-        val trimmed = italianText.trim()
-        if (trimmed.isEmpty()) return ""
+        val normalizedIt = CallTranslationEnhancer.normalizeItalianForTranslation(italianText)
+        if (normalizedIt.isEmpty()) return ""
+
+        val hints = entityHints.ifEmpty {
+            CallTranslationEnhancer.extractEntityHints(contextNote)
+        }
 
         return try {
-            getOrCreateMlKitTranslator().translate(trimmed).awaitResult().trim()
+            val raw = getOrCreateMlKitTranslator().translate(normalizedIt).awaitResult().trim()
+            CallTranslationEnhancer.polishEnglishPhoneTranslation(
+                italianNormalized = normalizedIt,
+                englishRaw = raw,
+                entityHints = hints,
+            )
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Throwable) {
             if (contextNote.isNotBlank()) {
-                onDeviceSuggestionClient.translateToEnglish(trimmed, contextNote).orEmpty()
+                onDeviceSuggestionClient.translateToEnglish(normalizedIt, contextNote)
+                    ?.let { raw ->
+                        CallTranslationEnhancer.polishEnglishPhoneTranslation(normalizedIt, raw, hints)
+                    }.orEmpty()
             } else {
                 ""
             }
         }
     }
 
-    internal suspend fun translateToEnglish(
-        italianText: String,
-        contextNote: String,
-        preferNanoContext: Boolean = false
+    internal suspend fun translateFastFinalToEnglish(
+        normalizedItalian: String,
+        entityHints: List<String> = emptyList(),
+        contextNote: String = "",
     ): String {
-        val trimmed = italianText.trim()
-        if (trimmed.isEmpty()) return ""
-
-        if (preferNanoContext && contextNote.isNotBlank()) {
-            val nanoResult = onDeviceSuggestionClient.translateToEnglish(trimmed, contextNote)
-            if (!nanoResult.isNullOrBlank()) {
-                return nanoResult
-            }
-        }
-
-        // Fast path: run offline ML Kit IT->EN (~15-35ms) immediately so turn completion
-        // and AI Reply Suggestions never stall waiting on a separate Gemini Nano inference.
+        if (normalizedItalian.isEmpty()) return ""
         return try {
-            val fast = getOrCreateMlKitTranslator().translate(trimmed).awaitResult().trim()
+            val fast = getOrCreateMlKitTranslator().translate(normalizedItalian).awaitResult().trim()
             if (fast.isNotBlank()) {
-                fast
+                CallTranslationEnhancer.polishEnglishPhoneTranslation(
+                    italianNormalized = normalizedItalian,
+                    englishRaw = fast,
+                    entityHints = entityHints,
+                )
             } else if (contextNote.isNotBlank()) {
-                onDeviceSuggestionClient.translateToEnglish(trimmed, contextNote).orEmpty()
+                onDeviceSuggestionClient.translateToEnglish(normalizedItalian, contextNote)
+                    ?.let { raw ->
+                        CallTranslationEnhancer.polishEnglishPhoneTranslation(
+                            italianNormalized = normalizedItalian,
+                            englishRaw = raw,
+                            entityHints = entityHints,
+                        )
+                    }.orEmpty()
             } else {
                 ""
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
-            onDeviceSuggestionClient.translateToEnglish(trimmed, contextNote)
+            val fallback = onDeviceSuggestionClient.translateToEnglish(normalizedItalian, contextNote)
                 ?: throw t
+            CallTranslationEnhancer.polishEnglishPhoneTranslation(
+                italianNormalized = normalizedItalian,
+                englishRaw = fallback,
+                entityHints = entityHints,
+            )
         }
+    }
+
+    internal suspend fun tryRefineFinalWithNano(
+        normalizedItalian: String,
+        draftEnglish: String,
+        recentItalianTurns: List<String>,
+        contextNote: String,
+        entityHints: List<String>,
+    ): String? {
+        val refined = onDeviceSuggestionClient.tryRefineCallTranslation(
+            italianText = normalizedItalian,
+            mlKitDraftEnglish = draftEnglish,
+            recentItalianTurns = recentItalianTurns,
+            contextNote = contextNote,
+        ) ?: return null
+        return CallTranslationEnhancer.polishEnglishPhoneTranslation(
+            italianNormalized = normalizedItalian,
+            englishRaw = refined,
+            entityHints = entityHints,
+        )
     }
 
     fun warmupAsync() {
@@ -464,11 +505,12 @@ class OnDeviceTranslationManager(
  */
 class OnDeviceLiveTranslatorClient(
     private val manager: OnDeviceTranslationManager,
-    private val preferNanoContext: Boolean = false
+    private val preferNanoContext: Boolean = false,
 ) : LiveCallTranslator {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sessionLock = Any()
+    private val audioConditioner = PcmAudioConditioner()
 
     private val preRollBuffer = ArrayDeque<ByteArray>()
     private var preRollBytes = 0
@@ -481,13 +523,13 @@ class OnDeviceLiveTranslatorClient(
     private data class FinalUtterance(
         val segmentSeq: Long,
         val segmentId: String,
-        val italianText: String
+        val italianText: String,
     )
 
     private data class PendingPartial(
         val segmentSeq: Long,
         val segmentId: String,
-        val italianText: String
+        val italianText: String,
     )
 
     private var translationChannel: Channel<FinalUtterance>? = null
@@ -495,11 +537,11 @@ class OnDeviceLiveTranslatorClient(
     private val latestPendingPartial = AtomicReference<PendingPartial?>(null)
     private val utteranceCounter = AtomicLong(0L)
     private val finalizedSeq = AtomicLong(0L)
+    private val recentFinalItalianTurns = ArrayDeque<String>()
 
     private var translationJob: Job? = null
     private var setupJob: Job? = null
     private var recognizer: SpeechRecognizer? = null
-    private var recognizerLabel: String = "Speech"
 
     private val isConnected = AtomicBoolean(false)
     private val isReady = AtomicBoolean(false)
@@ -510,31 +552,37 @@ class OnDeviceLiveTranslatorClient(
     @Volatile
     private var activeContextNote: String = ""
 
+    @Volatile
+    private var cachedEntityHints: List<String> = emptyList()
+
     override fun updateContextNote(contextNote: String) {
         activeContextNote = contextNote
+        cachedEntityHints = CallTranslationEnhancer.extractEntityHints(contextNote)
     }
 
     override fun connect(
         targetLanguageCode: String,
         contextNote: String,
-        listener: TranslatorListener
+        listener: TranslatorListener,
     ) {
         disconnect()
+        audioConditioner.reset()
         this.listener = listener
-        this.activeContextNote = contextNote
+        updateContextNote(contextNote)
         isConnected.set(true)
         isReady.set(false)
         listener.onPhaseChanged(ConnectionPhase.CONNECTING)
 
         val transChannel = Channel<FinalUtterance>(
             capacity = MAX_PENDING_TRANSLATIONS,
-            onBufferOverflow = BufferOverflow.DROP_OLDEST
+            onBufferOverflow = BufferOverflow.DROP_OLDEST,
         )
         val signal = Channel<Unit>(capacity = Channel.CONFLATED)
         translationChannel = transChannel
         wakeSignal = signal
         latestPendingPartial.set(null)
         finalizedSeq.set(0L)
+        recentFinalItalianTurns.clear()
 
         translationJob = scope.launch {
             var lastPartialSeq = -1L
@@ -543,11 +591,15 @@ class OnDeviceLiveTranslatorClient(
                 while (isConnected.get()) {
                     val nextFinal = transChannel.tryReceive().getOrNull()
                     if (nextFinal != null) {
-                        val english = try {
-                            manager.translateToEnglish(
-                                italianText = nextFinal.italianText,
+                        val normalizedIt = CallTranslationEnhancer
+                            .normalizeItalianForTranslation(nextFinal.italianText)
+                            .ifBlank { nextFinal.italianText.trim() }
+                        val hints = cachedEntityHints
+                        val fastEnglish = try {
+                            manager.translateFastFinalToEnglish(
+                                normalizedItalian = normalizedIt,
+                                entityHints = hints,
                                 contextNote = activeContextNote,
-                                preferNanoContext = preferNanoContext
                             )
                         } catch (ce: CancellationException) {
                             throw ce
@@ -555,24 +607,75 @@ class OnDeviceLiveTranslatorClient(
                             ""
                         }
                         if (!isConnected.get()) break
+
+                        val recentSnapshot = recentFinalItalianTurns.toList()
+                        recentFinalItalianTurns.addLast(normalizedIt)
+                        while (recentFinalItalianTurns.size > MAX_RECENT_TURNS_FOR_REFINE) {
+                            recentFinalItalianTurns.removeFirst()
+                        }
+
+                        val willRefine = preferNanoContext &&
+                            CallTranslationEnhancer.needsSemanticRefinement(
+                                italianNormalized = normalizedIt,
+                                englishDraft = fastEnglish,
+                                entityHints = hints,
+                            )
+
                         this@OnDeviceLiveTranslatorClient.listener?.onSegmentUpdate(
                             segmentId = nextFinal.segmentId,
-                            originalSpeech = nextFinal.italianText,
-                            translatedEnglish = english.ifBlank { null },
-                            isTurnComplete = true
+                            originalSpeech = normalizedIt,
+                            translatedEnglish = fastEnglish.ifBlank { null },
+                            isTurnComplete = true,
+                            deferTts = willRefine,
                         )
+
+                        if (willRefine) {
+                            val contextSnapshot = activeContextNote
+                            scope.launch {
+                                val refined = try {
+                                    manager.tryRefineFinalWithNano(
+                                        normalizedItalian = normalizedIt,
+                                        draftEnglish = fastEnglish,
+                                        recentItalianTurns = recentSnapshot,
+                                        contextNote = contextSnapshot,
+                                        entityHints = hints,
+                                    )
+                                } catch (ce: CancellationException) {
+                                    throw ce
+                                } catch (_: Throwable) {
+                                    null
+                                }
+                                if (!isConnected.get()) return@launch
+                                val finalAccurate = refined?.takeIf { it.isNotBlank() } ?: fastEnglish
+                                this@OnDeviceLiveTranslatorClient.listener?.onSegmentUpdate(
+                                    segmentId = nextFinal.segmentId,
+                                    originalSpeech = normalizedIt,
+                                    translatedEnglish = finalAccurate.ifBlank { null },
+                                    isTurnComplete = true,
+                                    deferTts = false,
+                                )
+                            }
+                        }
                         continue
                     }
 
                     val pending = latestPendingPartial.getAndSet(null)
-                    if (pending != null &&
-                        pending.segmentSeq > finalizedSeq.get() &&
-                        (pending.segmentSeq != lastPartialSeq || pending.italianText != lastPartialText)
+                    if ((pending != null) &&
+                        (pending.segmentSeq > finalizedSeq.get()) &&
+                        ((pending.segmentSeq != lastPartialSeq) || (pending.italianText != lastPartialText))
                     ) {
                         lastPartialSeq = pending.segmentSeq
                         lastPartialText = pending.italianText
+                        val hints = cachedEntityHints
+                        val normalizedPartialIt = CallTranslationEnhancer
+                            .normalizeItalianForTranslation(pending.italianText)
+                            .ifBlank { pending.italianText }
                         val partialEnglish = try {
-                            manager.translatePartialToEnglish(pending.italianText, activeContextNote)
+                            manager.translatePartialToEnglish(
+                                italianText = pending.italianText,
+                                contextNote = activeContextNote,
+                                entityHints = hints,
+                            )
                         } catch (ce: CancellationException) {
                             throw ce
                         } catch (_: Throwable) {
@@ -580,12 +683,14 @@ class OnDeviceLiveTranslatorClient(
                         }
                         if (isConnected.get() &&
                             partialEnglish.isNotBlank() &&
-                            pending.segmentSeq > finalizedSeq.get()
+                            (pending.segmentSeq > finalizedSeq.get())
                         ) {
                             this@OnDeviceLiveTranslatorClient.listener?.onSegmentUpdate(
                                 segmentId = pending.segmentId,
+                                originalSpeech = normalizedPartialIt,
                                 translatedEnglish = partialEnglish,
-                                isTurnComplete = false
+                                isTurnComplete = false,
+                                deferTts = false,
                             )
                         }
                         continue
@@ -599,7 +704,7 @@ class OnDeviceLiveTranslatorClient(
                 if (isConnected.compareAndSet(true, false)) {
                     this@OnDeviceLiveTranslatorClient.listener?.onPhaseChanged(
                         ConnectionPhase.ERROR,
-                        t.message ?: "Live translator loop failed"
+                        t.message ?: "Live translator loop failed",
                     )
                 }
             }
@@ -618,7 +723,7 @@ class OnDeviceLiveTranslatorClient(
                     return@launch
                 }
 
-                val (readyRecognizer, label) = recognizerResult.getOrThrow()
+                val readyRecognizer = recognizerResult.getOrThrow()
                 if (!isConnected.get()) {
                     runCatching { readyRecognizer.close() }
                     return@launch
@@ -642,7 +747,6 @@ class OnDeviceLiveTranslatorClient(
                 }
 
                 recognizer = readyRecognizer
-                recognizerLabel = label
                 isReady.set(true)
                 this@OnDeviceLiveTranslatorClient.listener?.onPhaseChanged(ConnectionPhase.READY)
             } catch (_: CancellationException) {
@@ -651,7 +755,7 @@ class OnDeviceLiveTranslatorClient(
                 if (isConnected.compareAndSet(true, false)) {
                     this@OnDeviceLiveTranslatorClient.listener?.onPhaseChanged(
                         ConnectionPhase.ERROR,
-                        t.message ?: "Failed to initialize on-device translator"
+                        t.message ?: "Failed to initialize on-device translator",
                     )
                 }
             }
@@ -663,8 +767,8 @@ class OnDeviceLiveTranslatorClient(
         val chunkDurationMs = (pcmBytes.size * 1000L) / BYTES_PER_SECOND
         if (chunkDurationMs <= 0L) return
 
-        val rms = PcmAudioUtils.computePcm16Rms(pcmBytes)
-        val isVoiced = rms >= SPEECH_RMS_THRESHOLD
+        val (processedPcm, _, isVoiced) = audioConditioner.processChunk(pcmBytes)
+        if (processedPcm.isEmpty()) return
 
         var channelToStart: Channel<ByteArray>? = null
         var preRollSnapshot: List<ByteArray> = emptyList()
@@ -677,7 +781,7 @@ class OnDeviceLiveTranslatorClient(
                 if (isVoiced) {
                     val newChannel = Channel<ByteArray>(
                         capacity = MAX_AUDIO_CHUNKS,
-                        onBufferOverflow = BufferOverflow.DROP_OLDEST
+                        onBufferOverflow = BufferOverflow.DROP_OLDEST,
                     )
                     activeWriteChannel = newChannel
                     activeSilenceMs = 0L
@@ -687,10 +791,10 @@ class OnDeviceLiveTranslatorClient(
                     preRollBytes = 0
                     channelToStart = newChannel
                 } else {
-                    appendPreRollLocked(pcmBytes)
+                    appendPreRollLocked(processedPcm)
                 }
             } else {
-                existingChannel.trySend(pcmBytes)
+                existingChannel.trySend(processedPcm)
                 activeSessionMs += chunkDurationMs
                 if (isVoiced) {
                     activeSilenceMs = 0L
@@ -698,8 +802,8 @@ class OnDeviceLiveTranslatorClient(
                     activeSilenceMs += chunkDurationMs
                 }
 
-                if (activeSilenceMs >= SESSION_SILENCE_CLOSE_MS ||
-                    activeSessionMs >= MAX_SESSION_MS
+                if ((activeSilenceMs >= SESSION_SILENCE_CLOSE_MS) ||
+                    (activeSessionMs >= MAX_SESSION_MS)
                 ) {
                     activeWriteChannel = null
                     activeSilenceMs = 0L
@@ -710,15 +814,18 @@ class OnDeviceLiveTranslatorClient(
         }
 
         channelToStart?.let { newChannel ->
-            startAsrPipeSession(newChannel, preRollSnapshot, pcmBytes)
+            startAsrPipeSession(newChannel, preRollSnapshot, processedPcm)
         }
-        channelToClose?.close()
+        channelToClose?.let { closing ->
+            closing.trySend(ByteArray(TRAILING_SILENCE_PAD_BYTES))
+            closing.close()
+        }
     }
 
     private fun startAsrPipeSession(
         writeChannel: Channel<ByteArray>,
         preRoll: List<ByteArray>,
-        firstChunk: ByteArray
+        firstChunk: ByteArray,
     ) {
         val activeRecognizer = recognizer ?: run {
             writeChannel.close()
@@ -786,14 +893,14 @@ class OnDeviceLiveTranslatorClient(
                     listener?.onSegmentUpdate(
                         segmentId = segmentToFinalize,
                         originalSpeech = finalText,
-                        isTurnComplete = false
+                        isTurnComplete = false,
                     )
                     translationChannel?.trySend(
                         FinalUtterance(
                             segmentSeq = seqToFinalize,
                             segmentId = segmentToFinalize,
-                            italianText = finalText
-                        )
+                            italianText = finalText,
+                        ),
                     )
                     wakeSignal?.trySend(Unit)
                     pendingPartial = ""
@@ -806,20 +913,20 @@ class OnDeviceLiveTranslatorClient(
                     when (response) {
                         is SpeechRecognizerResponse.PartialTextResponse -> {
                             val text = response.text.trim()
-                            if (text.isNotEmpty() && text != pendingPartial) {
+                            if (text.isNotEmpty() && (text != pendingPartial)) {
                                 pendingPartial = text
                                 listener?.onSegmentUpdate(
                                     segmentId = currentSegmentId,
                                     originalSpeech = text,
-                                    isTurnComplete = false
+                                    isTurnComplete = false,
                                 )
                                 if (currentSeq > finalizedSeq.get()) {
                                     latestPendingPartial.set(
                                         PendingPartial(
                                             segmentSeq = currentSeq,
                                             segmentId = currentSegmentId,
-                                            italianText = text
-                                        )
+                                            italianText = text,
+                                        ),
                                     )
                                     wakeSignal?.trySend(Unit)
                                 }
@@ -854,7 +961,7 @@ class OnDeviceLiveTranslatorClient(
                 if (isConnected.compareAndSet(true, false)) {
                     this@OnDeviceLiveTranslatorClient.listener?.onPhaseChanged(
                         ConnectionPhase.ERROR,
-                        t.message ?: "Speech recognition failed"
+                        t.message ?: "Speech recognition failed",
                     )
                 }
             } finally {
@@ -908,14 +1015,14 @@ class OnDeviceLiveTranslatorClient(
     private fun markSeqFinalized(seq: Long) {
         finalizedSeq.updateAndGet { current -> maxOf(current, seq) }
         latestPendingPartial.updateAndGet { current ->
-            if (current != null && current.segmentSeq <= seq) null else current
+            if ((current != null) && (current.segmentSeq <= seq)) null else current
         }
     }
 
     private fun appendPreRollLocked(chunk: ByteArray) {
         preRollBuffer.addLast(chunk)
         preRollBytes += chunk.size
-        while (preRollBytes > PRE_ROLL_MAX_BYTES && preRollBuffer.isNotEmpty()) {
+        while ((preRollBytes > PRE_ROLL_MAX_BYTES) && preRollBuffer.isNotEmpty()) {
             val removed = preRollBuffer.removeFirst()
             preRollBytes -= removed.size
         }
@@ -924,12 +1031,13 @@ class OnDeviceLiveTranslatorClient(
     private companion object {
         const val SAMPLE_RATE_HZ = CallRecorder.SAMPLE_RATE_HZ
         const val BYTES_PER_SECOND = SAMPLE_RATE_HZ * 2
-        const val PRE_ROLL_MAX_BYTES = (BYTES_PER_SECOND * 350) / 1000
-        const val SPEECH_RMS_THRESHOLD = 260.0
-        const val SESSION_SILENCE_CLOSE_MS = 850L
+        const val PRE_ROLL_MAX_BYTES = (BYTES_PER_SECOND * 500) / 1000
+        const val TRAILING_SILENCE_PAD_BYTES = (BYTES_PER_SECOND * 160) / 1000
+        const val SESSION_SILENCE_CLOSE_MS = 1350L
         const val MAX_SESSION_MS = 25_000L
         const val MAX_AUDIO_CHUNKS = 256
         const val MAX_PENDING_TRANSLATIONS = 16
+        const val MAX_RECENT_TURNS_FOR_REFINE = 2
     }
 }
 
