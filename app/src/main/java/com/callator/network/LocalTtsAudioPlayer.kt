@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Routes audio to USAGE_VOICE_COMMUNICATION (earpiece / Bluetooth headset) to prevent echo.
  */
 class LocalTtsAudioPlayer(
-    context: Context
+    context: Context,
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -56,7 +56,7 @@ class LocalTtsAudioPlayer(
                     clean,
                     TextToSpeech.QUEUE_FLUSH,
                     null,
-                    "callator_tts_${System.nanoTime()}"
+                    "callator_tts_${System.nanoTime()}",
                 )
             }
         }
@@ -66,6 +66,7 @@ class LocalTtsAudioPlayer(
         runCatching { androidTts?.stop() }
     }
 
+    @Suppress("unused")
     fun release() {
         enabled.set(false)
         stopSpeaking()
@@ -87,7 +88,7 @@ class LocalTtsAudioPlayer(
                         AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                            .build()
+                            .build(),
                     )
                     androidTtsReady = true
                 }

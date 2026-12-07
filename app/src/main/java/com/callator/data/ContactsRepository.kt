@@ -18,17 +18,17 @@ data class ContactItem(
     val contactId: Long = 0L,
     val lookupKey: String? = null,
     val photoUri: String? = null,
-    val photoThumbnailUri: String? = null
+    val photoThumbnailUri: String? = null,
 )
 
 data class MyProfileInfo(
     val displayName: String? = null,
-    val photoUri: String? = null
+    val photoUri: String? = null,
 )
 
 data class ContactLabeledValue(
     val value: String,
-    val typeLabel: String
+    val typeLabel: String,
 )
 
 data class ContactDetailsData(
@@ -38,7 +38,7 @@ data class ContactDetailsData(
     val events: List<ContactLabeledValue> = emptyList(),
     val groups: List<String> = emptyList(),
     val organization: String? = null,
-    val note: String? = null
+    val note: String? = null,
 )
 
 class ContactsRepository(private val context: Context) {
@@ -46,7 +46,7 @@ class ContactsRepository(private val context: Context) {
     fun loadContacts(): List<ContactItem> {
         val hasPermission = ContextCompat.checkSelfPermission(
             context,
-            Manifest.permission.READ_CONTACTS
+            Manifest.permission.READ_CONTACTS,
         ) == PackageManager.PERMISSION_GRANTED
         if (!hasPermission) return emptyList()
 
@@ -60,7 +60,7 @@ class ContactsRepository(private val context: Context) {
             ContactsContract.CommonDataKinds.Phone.LABEL,
             ContactsContract.CommonDataKinds.Phone.STARRED,
             ContactsContract.CommonDataKinds.Phone.PHOTO_URI,
-            ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI
+            ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI,
         )
 
         val seen = HashSet<String>()
@@ -71,7 +71,7 @@ class ContactsRepository(private val context: Context) {
             projection,
             null,
             null,
-            "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} COLLATE NOCASE ASC"
+            "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} COLLATE NOCASE ASC",
         )?.use { cursor ->
             val idIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone._ID)
             val contactIdIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.CONTACT_ID)
@@ -90,7 +90,7 @@ class ContactsRepository(private val context: Context) {
 
                 val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty().trim() else ""
                 val displayName = name.ifEmpty { number }
-                val normalized = number.filter { it.isDigit() || it == '+' }
+                val normalized = number.filter { it.isDigit() || (it == '+') }
                 val dedupKey = "$displayName|$normalized"
                 if (!seen.add(dedupKey)) continue
 
@@ -99,13 +99,13 @@ class ContactsRepository(private val context: Context) {
                 val typeLabel = ContactsContract.CommonDataKinds.Phone.getTypeLabel(
                     context.resources,
                     typeInt,
-                    customLabel
+                    customLabel,
                 ).toString()
 
                 val id = if (idIdx >= 0) cursor.getString(idIdx) ?: dedupKey else dedupKey
                 val contactId = if (contactIdIdx >= 0) cursor.getLong(contactIdIdx) else 0L
                 val lookupKey = if (lookupKeyIdx >= 0) cursor.getString(lookupKeyIdx) else null
-                val isStarred = starredIdx >= 0 && cursor.getInt(starredIdx) != 0
+                val isStarred = (starredIdx >= 0) && (cursor.getInt(starredIdx) != 0)
                 val photoUri = if (photoUriIdx >= 0) cursor.getString(photoUriIdx)?.takeIf { it.isNotBlank() } else null
                 val thumbUri = if (thumbUriIdx >= 0) cursor.getString(thumbUriIdx)?.takeIf { it.isNotBlank() } else null
                 results.add(
@@ -118,8 +118,8 @@ class ContactsRepository(private val context: Context) {
                         contactId = contactId,
                         lookupKey = lookupKey,
                         photoUri = photoUri,
-                        photoThumbnailUri = thumbUri
-                    )
+                        photoThumbnailUri = thumbUri,
+                    ),
                 )
             }
         }
@@ -129,7 +129,7 @@ class ContactsRepository(private val context: Context) {
     fun loadMyProfile(): MyProfileInfo? {
         val hasPermission = ContextCompat.checkSelfPermission(
             context,
-            Manifest.permission.READ_CONTACTS
+            Manifest.permission.READ_CONTACTS,
         ) == PackageManager.PERMISSION_GRANTED
         if (!hasPermission) return null
 
@@ -139,11 +139,11 @@ class ContactsRepository(private val context: Context) {
                 arrayOf(
                     ContactsContract.Profile.DISPLAY_NAME,
                     ContactsContract.Profile.PHOTO_URI,
-                    ContactsContract.Profile.PHOTO_THUMBNAIL_URI
+                    ContactsContract.Profile.PHOTO_THUMBNAIL_URI,
                 ),
                 null,
                 null,
-                null
+                null,
             )?.use { cursor ->
                 if (!cursor.moveToFirst()) return@use null
                 val nameIdx = cursor.getColumnIndex(ContactsContract.Profile.DISPLAY_NAME)
@@ -153,7 +153,7 @@ class ContactsRepository(private val context: Context) {
                 val photoUri = (if (photoIdx >= 0) cursor.getString(photoIdx) else null)
                     ?.takeIf { it.isNotBlank() }
                     ?: (if (thumbIdx >= 0) cursor.getString(thumbIdx) else null)?.takeIf { it.isNotBlank() }
-                if (displayName == null && photoUri == null) null else MyProfileInfo(displayName, photoUri)
+                if ((displayName == null) && (photoUri == null)) null else MyProfileInfo(displayName, photoUri)
             }
         }.getOrNull()
     }
@@ -169,27 +169,30 @@ class ContactsRepository(private val context: Context) {
 
     fun loadContactDetails(
         contact: ContactItem,
-        fallbackEntries: List<ContactItem> = emptyList()
+        fallbackEntries: List<ContactItem> = emptyList(),
     ): ContactDetailsData {
         val phones = mutableListOf<ContactLabeledValue>()
         val seenNumbers = HashSet<String>()
         fun addPhone(number: String, typeLabel: String) {
             val clean = number.trim()
             if (clean.isEmpty()) return
-            val key = clean.filter { it.isDigit() || it == '+' }.ifEmpty { clean }
+            val key = clean.filter { it.isDigit() || (it == '+') }.ifEmpty { clean }
             if (seenNumbers.add(key)) {
                 phones.add(ContactLabeledValue(value = clean, typeLabel = typeLabel))
             }
         }
+        fun addContactPhone(item: ContactItem) {
+            addPhone(item.phoneNumber, item.typeLabel)
+        }
 
-        addPhone(contact.phoneNumber, contact.typeLabel)
-        fallbackEntries.forEach { addPhone(it.phoneNumber, it.typeLabel) }
+        addContactPhone(contact)
+        fallbackEntries.forEach(::addContactPhone)
 
         val hasPermission = ContextCompat.checkSelfPermission(
             context,
-            Manifest.permission.READ_CONTACTS
+            Manifest.permission.READ_CONTACTS,
         ) == PackageManager.PERMISSION_GRANTED
-        if (!hasPermission || contact.contactId <= 0L) {
+        if (!hasPermission || (contact.contactId <= 0L)) {
             return ContactDetailsData(phones = phones)
         }
 
@@ -208,7 +211,7 @@ class ContactsRepository(private val context: Context) {
             ContactsContract.Data.DATA1,
             ContactsContract.Data.DATA2,
             ContactsContract.Data.DATA3,
-            ContactsContract.Data.DATA4
+            ContactsContract.Data.DATA4,
         )
         runCatching {
             context.contentResolver.query(
@@ -216,7 +219,7 @@ class ContactsRepository(private val context: Context) {
                 projection,
                 "${ContactsContract.Data.CONTACT_ID} = ?",
                 arrayOf(contact.contactId.toString()),
-                null
+                null,
             )?.use { cursor ->
                 val mimeIdx = cursor.getColumnIndex(ContactsContract.Data.MIMETYPE)
                 val data1Idx = cursor.getColumnIndex(ContactsContract.Data.DATA1)
@@ -227,7 +230,7 @@ class ContactsRepository(private val context: Context) {
                 while (cursor.moveToNext()) {
                     val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
                     val data1 = if (data1Idx >= 0) cursor.getString(data1Idx)?.trim().orEmpty() else ""
-                    val data2 = if (data2Idx >= 0 && !cursor.isNull(data2Idx)) cursor.getInt(data2Idx) else 0
+                    val data2 = if ((data2Idx >= 0) && !cursor.isNull(data2Idx)) cursor.getInt(data2Idx) else 0
                     val data3 = if (data3Idx >= 0) cursor.getString(data3Idx)?.trim() else null
                     val data4 = if (data4Idx >= 0) cursor.getString(data4Idx)?.trim() else null
 
@@ -236,7 +239,7 @@ class ContactsRepository(private val context: Context) {
                             val label = ContactsContract.CommonDataKinds.Phone.getTypeLabel(
                                 context.resources,
                                 data2,
-                                data3
+                                data3,
                             ).toString()
                             addPhone(data1, label)
                         }
@@ -246,7 +249,7 @@ class ContactsRepository(private val context: Context) {
                                 val label = ContactsContract.CommonDataKinds.Email.getTypeLabel(
                                     context.resources,
                                     data2,
-                                    data3
+                                    data3,
                                 ).toString()
                                 emails.add(ContactLabeledValue(value = data1, typeLabel = label))
                             }
@@ -257,7 +260,7 @@ class ContactsRepository(private val context: Context) {
                                 val label = ContactsContract.CommonDataKinds.StructuredPostal.getTypeLabel(
                                     context.resources,
                                     data2,
-                                    data3
+                                    data3,
                                 ).toString()
                                 addresses.add(ContactLabeledValue(value = data1, typeLabel = label))
                             }
@@ -266,7 +269,7 @@ class ContactsRepository(private val context: Context) {
                         ContactsContract.CommonDataKinds.Event.CONTENT_ITEM_TYPE -> {
                             if (data1.isNotEmpty() && seenEvents.add("$data2|$data1")) {
                                 val typeRes = ContactsContract.CommonDataKinds.Event.getTypeResource(data2)
-                                val label = if (data2 == ContactsContract.CommonDataKinds.Event.TYPE_CUSTOM &&
+                                val label = if ((data2 == ContactsContract.CommonDataKinds.Event.TYPE_CUSTOM) &&
                                     !data3.isNullOrBlank()
                                 ) {
                                     data3
@@ -276,8 +279,8 @@ class ContactsRepository(private val context: Context) {
                                 events.add(
                                     ContactLabeledValue(
                                         value = formatContactEventDate(data1),
-                                        typeLabel = label
-                                    )
+                                        typeLabel = label,
+                                    ),
                                 )
                             }
                         }
@@ -286,7 +289,7 @@ class ContactsRepository(private val context: Context) {
                             if (organization == null) {
                                 val parts = listOfNotNull(
                                     data4?.takeIf { it.isNotBlank() },
-                                    data1.takeIf { it.isNotBlank() }
+                                    data1.takeIf { it.isNotBlank() },
                                 )
                                 if (parts.isNotEmpty()) {
                                     organization = parts.joinToString(" · ")
@@ -295,7 +298,7 @@ class ContactsRepository(private val context: Context) {
                         }
 
                         ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE -> {
-                            if (note == null && data1.isNotEmpty()) {
+                            if ((note == null) && data1.isNotEmpty()) {
                                 note = data1
                             }
                         }
@@ -321,7 +324,7 @@ class ContactsRepository(private val context: Context) {
             events = events,
             groups = groups,
             organization = organization,
-            note = note
+            note = note,
         )
     }
 
@@ -336,7 +339,7 @@ class ContactsRepository(private val context: Context) {
                 arrayOf(ContactsContract.Groups.TITLE, ContactsContract.Groups.SYSTEM_ID),
                 "${ContactsContract.Groups._ID} IN ($placeholders)",
                 args,
-                null
+                null,
             )?.use { cursor ->
                 val titleIdx = cursor.getColumnIndex(ContactsContract.Groups.TITLE)
                 val systemIdIdx = cursor.getColumnIndex(ContactsContract.Groups.SYSTEM_ID)
@@ -345,14 +348,12 @@ class ContactsRepository(private val context: Context) {
                     val systemId = if (systemIdIdx >= 0) cursor.getString(systemIdIdx)?.trim() else null
                     val display = when {
                         rawTitle.equals("My Contacts", ignoreCase = true) ||
-                            systemId == "Contacts" -> null
+                            (systemId == "Contacts") -> null
                         rawTitle.equals("ICE", ignoreCase = true) -> "Emergency contacts"
                         rawTitle.isNotEmpty() -> rawTitle
                         else -> null
                     }
-                    if (display != null) {
-                        titles.add(display)
-                    }
+                    display?.let { titles.add(it) }
                 }
             }
         }

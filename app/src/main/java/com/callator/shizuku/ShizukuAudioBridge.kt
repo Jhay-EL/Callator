@@ -45,11 +45,11 @@ class ShizukuAudioBridge(private val context: Context) {
     private data class PendingCapture(
         val audioSource: Int,
         val onPcmChunk: (ByteArray) -> Unit,
-        val onError: (String) -> Unit
+        val onError: (String) -> Unit,
     )
 
     private val userServiceArgs = Shizuku.UserServiceArgs(
-        ComponentName(context.packageName, ShizukuAudioUserService::class.java.name)
+        ComponentName(context.packageName, ShizukuAudioUserService::class.java.name),
     )
         .daemon(false)
         .processNameSuffix("caller_audio")
@@ -71,9 +71,9 @@ class ShizukuAudioBridge(private val context: Context) {
             if (requestCode == SHIZUKU_PERMISSION_REQUEST_CODE) {
                 refreshStatus()
                 if (grantResult == PackageManager.PERMISSION_GRANTED) {
-                    pendingCapture?.let { capture ->
+                    pendingCapture?.let { (audioSource, onPcmChunk, onError) ->
                         pendingCapture = null
-                        startCapture(capture.audioSource, capture.onPcmChunk, capture.onError)
+                        startCapture(audioSource, onPcmChunk, onError)
                     }
                 }
             }
@@ -81,15 +81,18 @@ class ShizukuAudioBridge(private val context: Context) {
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            if (binder == null || !binder.pingBinder()) {
-                pendingCapture?.onError?.invoke("Shizuku UserService binder died")
+            if ((binder == null) || !binder.pingBinder()) {
+                pendingCapture?.let { capture ->
+                    capture.onError("Shizuku UserService binder died")
+                }
                 pendingCapture = null
                 return
             }
-            remoteService = ICallerAudioService.Stub.asInterface(binder)
+            val service = ICallerAudioService.Stub.asInterface(binder)
+            remoteService = service
             pendingCapture?.let { capture ->
                 pendingCapture = null
-                startStreamWithService(remoteService!!, capture)
+                startStreamWithService(service, capture)
             }
         }
 
@@ -126,7 +129,7 @@ class ShizukuAudioBridge(private val context: Context) {
     fun prewarmService() {
         if (refreshStatus() != ShizukuStatus.READY) return
         val existing = remoteService
-        if (existing != null && existing.asBinder().pingBinder()) return
+        if ((existing != null) && existing.asBinder().pingBinder()) return
         runCatching {
             Shizuku.bindUserService(userServiceArgs, serviceConnection)
         }
@@ -135,23 +138,22 @@ class ShizukuAudioBridge(private val context: Context) {
     fun startCapture(
         audioSource: Int,
         onPcmChunk: (ByteArray) -> Unit,
-        onError: (String) -> Unit
+        onError: (String) -> Unit,
     ) {
-        val currentStatus = refreshStatus()
-        if (currentStatus != ShizukuStatus.READY) {
-            val reason = when (currentStatus) {
-                ShizukuStatus.NOT_INSTALLED -> "Shizuku app is not installed."
-                ShizukuStatus.NOT_RUNNING -> "Shizuku service is not running. Start it via Wireless Debugging."
-                ShizukuStatus.PERMISSION_REQUIRED -> "Shizuku permission is required for Callator."
-                ShizukuStatus.READY -> ""
-            }
-            onError(reason)
+        val notReadyReason = when (refreshStatus()) {
+            ShizukuStatus.NOT_INSTALLED -> "Shizuku app is not installed."
+            ShizukuStatus.NOT_RUNNING -> "Shizuku service is not running. Start it via Wireless Debugging."
+            ShizukuStatus.PERMISSION_REQUIRED -> "Shizuku permission is required for Callator."
+            ShizukuStatus.READY -> null
+        }
+        if (notReadyReason != null) {
+            onError(notReadyReason)
             return
         }
 
         val capture = PendingCapture(audioSource, onPcmChunk, onError)
         val existing = remoteService
-        if (existing != null && existing.asBinder().pingBinder()) {
+        if ((existing != null) && existing.asBinder().pingBinder()) {
             startStreamWithService(existing, capture)
         } else {
             pendingCapture = capture
@@ -240,6 +242,7 @@ class ShizukuAudioBridge(private val context: Context) {
         }
     }
 
+    @Suppress("unused")
     fun release() {
         stopCapture()
         try {

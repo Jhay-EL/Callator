@@ -21,7 +21,7 @@ object DefaultDialerHelper {
     fun createRequestDefaultDialerIntent(context: Context): Intent? {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val roleManager = context.getSystemService(RoleManager::class.java)
-            if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_DIALER)) {
+            if ((roleManager != null) && roleManager.isRoleAvailable(RoleManager.ROLE_DIALER)) {
                 roleManager.createRequestRoleIntent(RoleManager.ROLE_DIALER)
             } else {
                 null

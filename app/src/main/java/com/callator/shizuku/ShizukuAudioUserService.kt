@@ -34,7 +34,7 @@ class ShizukuAudioUserService(private val serviceContext: Context?) : ICallerAud
 
     private data class AttributionResolution(
         val context: Context?,
-        val debugNote: String
+        val debugNote: String,
     )
 
     @SuppressLint("MissingPermission")
@@ -48,7 +48,7 @@ class ShizukuAudioUserService(private val serviceContext: Context?) : ICallerAud
         val minBufferBytes = AudioRecord.getMinBufferSize(
             SAMPLE_RATE_HZ,
             AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT
+            AudioFormat.ENCODING_PCM_16BIT,
         )
         if (minBufferBytes <= 0) {
             safeClose(writePipe)
@@ -56,25 +56,25 @@ class ShizukuAudioUserService(private val serviceContext: Context?) : ICallerAud
         }
 
         val bufferSizeBytes = maxOf(minBufferBytes, FRAME_BYTES * 8)
-        val resolution = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val (attributionContext, debugNote) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             resolveAttributionContext()
         } else {
             AttributionResolution(serviceContext, "pre-S")
         }
 
-        Log.d(TAG, "Starting capture source=$audioSource uid=${Process.myUid()} ${resolution.debugNote}")
+        Log.d(TAG, "Starting capture source=$audioSource uid=${Process.myUid()} $debugNote")
 
         val recorder = try {
-            buildAudioRecord(audioSource, bufferSizeBytes, resolution.context)
+            buildAudioRecord(audioSource, bufferSizeBytes, attributionContext)
         } catch (t: Throwable) {
             safeClose(writePipe)
-            return "AudioRecord creation failed for source $audioSource (${resolution.debugNote}): ${t.message}"
+            return "AudioRecord creation failed for source $audioSource ($debugNote): ${t.message}"
         }
 
         if (recorder.state != AudioRecord.STATE_INITIALIZED) {
             recorder.release()
             safeClose(writePipe)
-            return "AudioRecord failed to initialize for source $audioSource (${resolution.debugNote})"
+            return "AudioRecord failed to initialize for source $audioSource ($debugNote)"
         }
 
         val stream = ParcelFileDescriptor.AutoCloseOutputStream(writePipe)
@@ -90,25 +90,28 @@ class ShizukuAudioUserService(private val serviceContext: Context?) : ICallerAud
             return "startRecording failed: ${t.message}"
         }
 
-        val thread = Thread({
-            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
-            val buffer = ByteArray(FRAME_BYTES)
-            try {
-                while (isCapturing.get()) {
-                    val read = recorder.read(buffer, 0, buffer.size)
-                    if (read > 0) {
-                        stream.write(buffer, 0, read)
-                    } else if (read < 0) {
-                        break
+        val thread = Thread(
+            {
+                Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+                val buffer = ByteArray(FRAME_BYTES)
+                try {
+                    while (isCapturing.get()) {
+                        val read = recorder.read(buffer, 0, buffer.size)
+                        if (read > 0) {
+                            stream.write(buffer, 0, read)
+                        } else if (read < 0) {
+                            break
+                        }
                     }
+                } catch (_: IOException) {
+                    // Expected when the app closes the read end of the pipe.
+                } finally {
+                    isCapturing.set(false)
+                    cleanupResources()
                 }
-            } catch (_: IOException) {
-                // Expected when the app closes the read end of the pipe.
-            } finally {
-                isCapturing.set(false)
-                cleanupResources()
-            }
-        }, "ShizukuCallerAudioThread").apply {
+            },
+            "ShizukuCallerAudioThread",
+        ).apply {
             isDaemon = true
         }
         captureThread = thread
@@ -120,7 +123,7 @@ class ShizukuAudioUserService(private val serviceContext: Context?) : ICallerAud
     private fun buildAudioRecord(
         audioSource: Int,
         bufferSizeBytes: Int,
-        attributionContext: Context?
+        attributionContext: Context?,
     ): AudioRecord {
         val format = AudioFormat.Builder()
             .setSampleRate(SAMPLE_RATE_HZ)
@@ -133,7 +136,7 @@ class ShizukuAudioUserService(private val serviceContext: Context?) : ICallerAud
             .setAudioFormat(format)
             .setBufferSizeInBytes(bufferSizeBytes)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && attributionContext != null) {
+        if ((Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) && (attributionContext != null)) {
             builder.setContext(attributionContext)
         }
 
@@ -147,17 +150,18 @@ class ShizukuAudioUserService(private val serviceContext: Context?) : ICallerAud
             return AttributionResolution(base, "uid=${Process.myUid()},ctx=${base?.packageName}")
         }
 
-        var pkgCtxErr = "none"
-        if (base != null) {
+        val pkgCtxErr = if (base != null) {
             try {
                 val shellCtx = base.createPackageContext(SHELL_PACKAGE_NAME, 0)
                 if (shellCtx.attributionSource.packageName == SHELL_PACKAGE_NAME) {
                     return AttributionResolution(shellCtx, "pkgCtx=shell")
                 }
-                pkgCtxErr = "returned:${shellCtx.attributionSource.packageName}"
+                "returned:${shellCtx.attributionSource.packageName}"
             } catch (t: Throwable) {
-                pkgCtxErr = "${t.javaClass.simpleName}:${t.message}"
+                "${t.javaClass.simpleName}:${t.message}"
             }
+        } else {
+            "none"
         }
 
         val shellAttribution = AttributionSource.Builder(Process.myUid())
@@ -172,13 +176,18 @@ class ShizukuAudioUserService(private val serviceContext: Context?) : ICallerAud
         val wrapper = object : ContextWrapper(base) {
             override fun getPackageName(): String = SHELL_PACKAGE_NAME
             override fun getOpPackageName(): String = SHELL_PACKAGE_NAME
-            override fun getDeviceId(): Int = Context.DEVICE_ID_DEFAULT
+            override fun getDeviceId(): Int =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    DEVICE_ID_DEFAULT
+                } else {
+                    0
+                }
             override fun getAttributionSource(): AttributionSource = shellAttribution
         }
 
         return AttributionResolution(
             context = wrapper,
-            debugNote = "uid=2000,svcNull=${base == null},pkgCtxErr=$pkgCtxErr,wrapped=shell"
+            debugNote = "uid=2000,svcNull=${base == null},pkgCtxErr=$pkgCtxErr,wrapped=shell",
         )
     }
 

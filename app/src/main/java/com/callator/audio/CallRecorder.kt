@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Records 16kHz 16-bit mono PCM call audio to a playable WAV file.
- * When [mixLocalMic] is true and AudioRecord(MIC) can open during the call,
+ * When `mixLocalMic` is true and AudioRecord(MIC) can open during the call,
  * the user's voice is mixed locally into the WAV file while Gemini translation
  * continues receiving only the caller-side Shizuku stream.
  */
@@ -70,7 +70,7 @@ class CallRecorder(private val context: Context) {
         if (!isRecording.get() || callerPcm.isEmpty()) return
 
         val micSlice = drainMicBytes(callerPcm.size)
-        val outBytes = if (micSlice != null && micSlice.isNotEmpty()) {
+        val outBytes = if ((micSlice != null) && micSlice.isNotEmpty()) {
             mixPcm16(callerPcm, micSlice)
         } else {
             callerPcm
@@ -94,7 +94,7 @@ class CallRecorder(private val context: Context) {
         synchronized(fileLock) {
             val handle = raf
             val file = outputFile
-            if (handle != null && file != null) {
+            if ((handle != null) && (file != null)) {
                 try {
                     handle.seek(0)
                     handle.write(buildWavHeader(pcmBytesWritten))
@@ -119,14 +119,14 @@ class CallRecorder(private val context: Context) {
     private fun startLocalMicBestEffort() {
         val granted = ContextCompat.checkSelfPermission(
             context,
-            Manifest.permission.RECORD_AUDIO
+            Manifest.permission.RECORD_AUDIO,
         ) == PackageManager.PERMISSION_GRANTED
         if (!granted) return
 
         val minBuf = AudioRecord.getMinBufferSize(
             SAMPLE_RATE_HZ,
             AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT
+            AudioFormat.ENCODING_PCM_16BIT,
         )
         if (minBuf <= 0) return
 
@@ -136,7 +136,7 @@ class CallRecorder(private val context: Context) {
                 SAMPLE_RATE_HZ,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
-                maxOf(minBuf, 4096)
+                maxOf(minBuf, 4096),
             )
         } catch (_: Throwable) {
             null
@@ -155,26 +155,29 @@ class CallRecorder(private val context: Context) {
         }
 
         micRecord = recorder
-        val thread = Thread({
-            Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
-            val chunk = ByteArray(640)
-            try {
-                while (isRecording.get()) {
-                    val read = recorder.read(chunk, 0, chunk.size)
-                    if (read > 0) {
-                        synchronized(micLock) {
-                            if (micBuffer.size() > MAX_MIC_QUEUE_BYTES) {
-                                micBuffer.reset()
+        val thread = Thread(
+            {
+                Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+                val chunk = ByteArray(640)
+                try {
+                    while (isRecording.get()) {
+                        val read = recorder.read(chunk, 0, chunk.size)
+                        if (read > 0) {
+                            synchronized(micLock) {
+                                if (micBuffer.size() > MAX_MIC_QUEUE_BYTES) {
+                                    micBuffer.reset()
+                                }
+                                micBuffer.write(chunk, 0, read)
                             }
-                            micBuffer.write(chunk, 0, read)
+                        } else if (read < 0) {
+                            break
                         }
-                    } else if (read < 0) {
-                        break
                     }
+                } catch (_: Throwable) {
                 }
-            } catch (_: Throwable) {
-            }
-        }, "CallatorLocalMicMixer").apply {
+            },
+            "CallatorLocalMicMixer",
+        ).apply {
             isDaemon = true
         }
         micThread = thread
@@ -238,10 +241,10 @@ class CallRecorder(private val context: Context) {
             pcmDataSize: Long,
             sampleRate: Int = SAMPLE_RATE_HZ,
             channels: Int = CHANNELS,
-            bitsPerSample: Int = BITS_PER_SAMPLE
+            bitsPerSample: Int = BITS_PER_SAMPLE,
         ): ByteArray {
-            val byteRate = sampleRate * channels * bitsPerSample / 8
-            val blockAlign = (channels * bitsPerSample / 8).toShort()
+            val byteRate = (sampleRate * channels * bitsPerSample) / 8
+            val blockAlign = ((channels * bitsPerSample) / 8).toShort()
             val riffChunkSize = (36L + pcmDataSize).toInt()
             val dataSize = pcmDataSize.toInt()
 

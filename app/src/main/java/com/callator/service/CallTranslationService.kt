@@ -78,17 +78,17 @@ class CallTranslationService : Service() {
 
     override fun onDestroy() {
         if (hasPromotedForeground) {
-            val state = controller.uiState.value
-            if (state.isTranslating) controller.stopTranslation()
-            if (state.isRecording) controller.stopRecording()
+            val (isTranslating, isRecording) = controller.uiState.value
+            if (isTranslating) controller.stopTranslation()
+            if (isRecording) controller.stopRecording()
         }
         hasPromotedForeground = false
         super.onDestroy()
     }
 
     private fun stopSelfIfIdle() {
-        val state = controller.uiState.value
-        if (!state.isTranslating && !state.isRecording) {
+        val (isTranslating, isRecording) = controller.uiState.value
+        if (!isTranslating && !isRecording) {
             hasPromotedForeground = false
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -105,7 +105,7 @@ class CallTranslationService : Service() {
                 startForeground(
                     NOTIFICATION_ID,
                     notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL,
                 )
             } else {
                 startForeground(NOTIFICATION_ID, notification)
@@ -118,10 +118,10 @@ class CallTranslationService : Service() {
     }
 
     private fun buildNotification(): Notification {
-        val state = controller.uiState.value
+        val (isTranslating, isRecording) = controller.uiState.value
         val statusText = when {
-            state.isTranslating && state.isRecording -> "Translating caller & recording call..."
-            state.isRecording -> "Recording call audio..."
+            isTranslating && isRecording -> "Translating caller & recording call..."
+            isRecording -> "Recording call audio..."
             else -> "Translating caller speech into English..."
         }
 
@@ -132,7 +132,7 @@ class CallTranslationService : Service() {
             this,
             0,
             openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
         val stopIntent = Intent(this, CallTranslationService::class.java).apply {
@@ -142,7 +142,7 @@ class CallTranslationService : Service() {
             this,
             1,
             stopIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
@@ -156,15 +156,13 @@ class CallTranslationService : Service() {
     }
 
     private fun ensureNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val manager = getSystemService(NotificationManager::class.java) ?: return
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Live Call Translation & Recording",
-                NotificationManager.IMPORTANCE_LOW
-            )
-            manager.createNotificationChannel(channel)
-        }
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "Live Call Translation & Recording",
+            NotificationManager.IMPORTANCE_LOW,
+        )
+        manager.createNotificationChannel(channel)
     }
 
     companion object {
@@ -181,8 +179,7 @@ class CallTranslationService : Service() {
             startForegroundServiceOrFallback(
                 context = context,
                 action = ACTION_START_TRANSLATION,
-                fallback = { app?.translationController?.startTranslation() }
-            )
+            ) { app?.translationController?.startTranslation() }
         }
 
         fun startRecording(context: Context) {
@@ -190,14 +187,13 @@ class CallTranslationService : Service() {
             startForegroundServiceOrFallback(
                 context = context,
                 action = ACTION_START_RECORDING,
-                fallback = { app?.translationController?.startRecording() }
-            )
+            ) { app?.translationController?.startRecording() }
         }
 
         private fun startForegroundServiceOrFallback(
             context: Context,
             action: String,
-            fallback: () -> Unit
+            fallback: () -> Unit,
         ) {
             val intent = Intent(context, CallTranslationService::class.java).apply {
                 this.action = action
@@ -214,19 +210,20 @@ class CallTranslationService : Service() {
             val app = context.applicationContext as? CallatorApplication
             app?.translationController?.stopRecording()
             val state = app?.translationController?.uiState?.value
-            if (state == null || (!state.isTranslating && !state.isRecording)) {
+            if ((state == null) || (!state.isTranslating && !state.isRecording)) {
                 context.stopService(Intent(context, CallTranslationService::class.java))
             }
         }
 
         fun startAutoFeaturesIfEnabled(context: Context) {
-            val app = context.applicationContext as? CallatorApplication ?: return
-            val settings = app.settingsRepository.settings.value
-            if (settings.autoStartTranslation) {
-                start(context)
-            }
-            if (settings.autoRecordCalls) {
-                startRecording(context)
+            val app = (context.applicationContext as? CallatorApplication) ?: return
+            with(app.settingsRepository.settings.value) {
+                if (autoStartTranslation) {
+                    start(context)
+                }
+                if (autoRecordCalls) {
+                    startRecording(context)
+                }
             }
         }
 
@@ -234,7 +231,7 @@ class CallTranslationService : Service() {
             val app = context.applicationContext as? CallatorApplication
             app?.translationController?.stopTranslation()
             val state = app?.translationController?.uiState?.value
-            if (state == null || (!state.isTranslating && !state.isRecording)) {
+            if ((state == null) || (!state.isTranslating && !state.isRecording)) {
                 context.stopService(Intent(context, CallTranslationService::class.java))
             }
         }

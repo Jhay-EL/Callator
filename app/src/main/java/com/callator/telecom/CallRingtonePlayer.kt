@@ -12,6 +12,7 @@ import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import androidx.core.net.toUri
 import com.callator.data.AppSettings
 import com.callator.data.RingtoneMode
 
@@ -38,7 +39,7 @@ class CallRingtonePlayer(context: Context) {
                 ?: NotificationManager.INTERRUPTION_FILTER_ALL
 
             if (shouldPlayAudio(ringerMode, interruptionFilter, settings.ringtoneMode)) {
-                playToneLocked(resolveRingtoneUri(settings), looping = true)
+                playToneLocked(resolveRingtoneUri(settings))
             }
 
             if (shouldVibrate(ringerMode, interruptionFilter, settings.vibrateOnRing)) {
@@ -55,7 +56,7 @@ class CallRingtonePlayer(context: Context) {
         synchronized(lock) {
             stopLocked()
             val uri = resolveRingtoneUri(mode, customUriString) ?: return false
-            playToneLocked(uri, looping = true)
+            playToneLocked(uri)
             return activeRingtone != null
         }
     }
@@ -73,11 +74,11 @@ class CallRingtonePlayer(context: Context) {
         runCatching { getVibrator()?.cancel() }
     }
 
-    private fun playToneLocked(uri: Uri?, looping: Boolean) {
+    private fun playToneLocked(uri: Uri?) {
         if (uri == null) return
         val fallbackUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
         val ringtone = loadRingtone(uri)
-            ?: (if (uri != fallbackUri && fallbackUri != null) loadRingtone(fallbackUri) else null)
+            ?: (if ((uri != fallbackUri) && (fallbackUri != null)) loadRingtone(fallbackUri) else null)
             ?: return
 
         ringtone.audioAttributes = AudioAttributes.Builder()
@@ -85,7 +86,7 @@ class CallRingtonePlayer(context: Context) {
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            ringtone.isLooping = looping
+            ringtone.isLooping = true
         }
         runCatching {
             ringtone.play()
@@ -109,7 +110,7 @@ class CallRingtonePlayer(context: Context) {
             RingtoneMode.CUSTOM -> {
                 val parsed = customUriString.trim()
                     .takeIf { it.isNotEmpty() }
-                    ?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                    ?.let { runCatching { it.toUri() }.getOrNull() }
                 parsed ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
             }
         }
@@ -154,23 +155,23 @@ class CallRingtonePlayer(context: Context) {
         internal fun shouldPlayAudio(
             ringerMode: Int,
             interruptionFilter: Int,
-            ringtoneMode: RingtoneMode
+            ringtoneMode: RingtoneMode,
         ): Boolean {
-            if (ringtoneMode == RingtoneMode.SILENT) return false
-            if (ringerMode != AudioManager.RINGER_MODE_NORMAL) return false
-            return interruptionFilter != NotificationManager.INTERRUPTION_FILTER_NONE &&
-                interruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALARMS
+            return (ringtoneMode != RingtoneMode.SILENT) &&
+                (ringerMode == AudioManager.RINGER_MODE_NORMAL) &&
+                (interruptionFilter != NotificationManager.INTERRUPTION_FILTER_NONE) &&
+                (interruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALARMS)
         }
 
         internal fun shouldVibrate(
             ringerMode: Int,
             interruptionFilter: Int,
-            vibrateOnRing: Boolean
+            vibrateOnRing: Boolean,
         ): Boolean {
-            if (!vibrateOnRing) return false
-            if (ringerMode == AudioManager.RINGER_MODE_SILENT) return false
-            return interruptionFilter != NotificationManager.INTERRUPTION_FILTER_NONE &&
-                interruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALARMS
+            return vibrateOnRing &&
+                (ringerMode != AudioManager.RINGER_MODE_SILENT) &&
+                (interruptionFilter != NotificationManager.INTERRUPTION_FILTER_NONE) &&
+                (interruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALARMS)
         }
     }
 }
