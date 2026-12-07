@@ -62,7 +62,7 @@ import java.util.Date
 
 enum class RecentsFilter(val label: String) {
     ALL("All calls"),
-    TRANSCRIPTS_AUDIO("Transcripts & Audio")
+    TRANSCRIPTS_AUDIO("Transcripts & Audio"),
 }
 
 private data class RecentDisplayRow(
@@ -71,7 +71,7 @@ private data class RecentDisplayRow(
     val callLogType: Int,
     val timestampMillis: Long,
     val durationSeconds: Long,
-    val savedRecord: SavedCallRecord?
+    val savedRecord: SavedCallRecord?,
 )
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -83,15 +83,15 @@ fun RecentsScreen(
     selectedFilter: RecentsFilter,
     onCallNumber: (String) -> Unit,
     onDeleteSavedRecord: (String) -> Unit,
+    modifier: Modifier = Modifier,
     onHeaderCollapsedChange: (Boolean) -> Unit = {},
     listState: LazyListState = rememberLazyListState(),
-    modifier: Modifier = Modifier
 ) {
     var selectedRecord by remember { mutableStateOf<SavedCallRecord?>(null) }
 
     val isHeaderCollapsed by remember {
         derivedStateOf {
-            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 90
+            (listState.firstVisibleItemIndex > 0) || (listState.firstVisibleItemScrollOffset > 90)
         }
     }
 
@@ -101,36 +101,7 @@ fun RecentsScreen(
 
     val mergedRows = remember(calls, savedRecords, selectedFilter) {
         if (selectedFilter == RecentsFilter.TRANSCRIPTS_AUDIO) {
-            savedRecords.map { rec ->
-                RecentDisplayRow(
-                    number = rec.phoneNumber,
-                    name = rec.callerName,
-                    callLogType = if (rec.direction == CallDirection.OUTGOING) {
-                        CallLog.Calls.OUTGOING_TYPE
-                    } else {
-                        CallLog.Calls.INCOMING_TYPE
-                    },
-                    timestampMillis = rec.startedAtMillis,
-                    durationSeconds = rec.durationSeconds,
-                    savedRecord = rec
-                )
-            }.sortedByDescending { it.timestampMillis }
-        } else {
-            val matchedIds = HashSet<String>()
-            val systemRows = calls.map { item ->
-                val match = callHistoryStore.findMatchForSystemCall(item.number, item.timestampMillis)
-                if (match != null) matchedIds.add(match.id)
-                RecentDisplayRow(
-                    number = item.number,
-                    name = item.name ?: match?.callerName,
-                    callLogType = item.type,
-                    timestampMillis = item.timestampMillis,
-                    durationSeconds = item.durationSeconds,
-                    savedRecord = match
-                )
-            }
-            val unmatchedSaved = savedRecords
-                .filterNot { matchedIds.contains(it.id) }
+            savedRecords.asSequence()
                 .map { rec ->
                     RecentDisplayRow(
                         number = rec.phoneNumber,
@@ -142,10 +113,44 @@ fun RecentsScreen(
                         },
                         timestampMillis = rec.startedAtMillis,
                         durationSeconds = rec.durationSeconds,
-                        savedRecord = rec
+                        savedRecord = rec,
                     )
                 }
-            (systemRows + unmatchedSaved).sortedByDescending { it.timestampMillis }
+                .sortedByDescending { (_, _, _, timestampMillis) -> timestampMillis }
+                .toList()
+        } else {
+            val matchedIds = HashSet<String>()
+            val systemRows = calls.map { (number, name, type, timestampMillis, durationSeconds) ->
+                val match = callHistoryStore.findMatchForSystemCall(number, timestampMillis)
+                match?.let { (id) -> matchedIds.add(id) }
+                RecentDisplayRow(
+                    number = number,
+                    name = name ?: match?.callerName,
+                    callLogType = type,
+                    timestampMillis = timestampMillis,
+                    durationSeconds = durationSeconds,
+                    savedRecord = match,
+                )
+            }
+            val unmatchedSaved = savedRecords
+                .asSequence()
+                .filterNot { (id) -> matchedIds.contains(id) }
+                .map { rec ->
+                    RecentDisplayRow(
+                        number = rec.phoneNumber,
+                        name = rec.callerName,
+                        callLogType = if (rec.direction == CallDirection.OUTGOING) {
+                            CallLog.Calls.OUTGOING_TYPE
+                        } else {
+                            CallLog.Calls.INCOMING_TYPE
+                        },
+                        timestampMillis = rec.startedAtMillis,
+                        durationSeconds = rec.durationSeconds,
+                        savedRecord = rec,
+                    )
+                }
+                .toList()
+            (systemRows + unmatchedSaved).sortedByDescending { (_, _, _, timestampMillis) -> timestampMillis }
         }
     }
 
@@ -157,7 +162,7 @@ fun RecentsScreen(
                 selectedRecord = null
                 onCallNumber(number)
             },
-            onDelete = onDeleteSavedRecord
+            onDelete = onDeleteSavedRecord,
         )
     }
 
@@ -169,13 +174,13 @@ fun RecentsScreen(
             OneUiLargePhoneHeader(
                 subtitle = if (selectedFilter == RecentsFilter.TRANSCRIPTS_AUDIO) {
                     "Transcripts & Audio"
-                } else null
+                } else null,
             )
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(bottom = 112.dp),
-                contentAlignment = Alignment.Center
+                contentAlignment = Alignment.Center,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(
@@ -183,7 +188,7 @@ fun RecentsScreen(
                             .size(68.dp)
                             .clip(MaterialShapes.Clover4Leaf.toShape())
                             .background(MaterialTheme.colorScheme.surfaceContainerLow),
-                        contentAlignment = Alignment.Center
+                        contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             imageVector = if (selectedFilter == RecentsFilter.TRANSCRIPTS_AUDIO) {
@@ -193,7 +198,7 @@ fun RecentsScreen(
                             },
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(28.dp),
                         )
                     }
                     Text(
@@ -203,7 +208,7 @@ fun RecentsScreen(
                             "No recent calls yet"
                         },
                         style = MaterialTheme.typography.titleMediumEmphasized,
-                        modifier = Modifier.padding(top = 14.dp)
+                        modifier = Modifier.padding(top = 14.dp),
                     )
                     Text(
                         text = if (selectedFilter == RecentsFilter.TRANSCRIPTS_AUDIO) {
@@ -214,7 +219,7 @@ fun RecentsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(top = 4.dp, start = 24.dp, end = 24.dp)
+                        modifier = Modifier.padding(top = 4.dp, start = 24.dp, end = 24.dp),
                     )
                 }
             }
@@ -223,21 +228,21 @@ fun RecentsScreen(
     }
 
     val groupedByDay = remember(mergedRows) {
-        mergedRows.groupBy { formatDayBucket(it.timestampMillis) }
+        mergedRows.groupBy { (_, _, _, timestampMillis) -> formatDayBucket(timestampMillis) }
             .entries
-            .map { it.key to it.value }
+            .map { (key, value) -> key to value }
     }
 
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 132.dp)
+        contentPadding = PaddingValues(bottom = 132.dp),
     ) {
         item(key = "oneui_phone_header") {
             OneUiLargePhoneHeader(
                 subtitle = if (selectedFilter == RecentsFilter.TRANSCRIPTS_AUDIO) {
                     "Transcripts & Audio"
-                } else null
+                } else null,
             )
         }
 
@@ -249,15 +254,15 @@ fun RecentsScreen(
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(start = 16.dp, bottom = 6.dp)
+                    modifier = Modifier.padding(start = 16.dp, bottom = 6.dp),
                 )
             }
 
             itemsIndexed(
                 items = dayRows,
-                key = { index, row ->
-                    "recent_${groupIndex}_${index}_${row.timestampMillis}_${row.number}_${row.savedRecord?.id.orEmpty()}"
-                }
+                key = { index, (number, _, _, timestampMillis, _, savedRecord) ->
+                    "recent_${groupIndex}_${index}_${timestampMillis}_${number}_${savedRecord?.id.orEmpty()}"
+                },
             ) { index, row ->
                 val cornerRadius = 26.dp
                 val itemShape = when {
@@ -265,7 +270,7 @@ fun RecentsScreen(
                     index == 0 -> RoundedCornerShape(topStart = cornerRadius, topEnd = cornerRadius)
                     index == dayRows.lastIndex -> RoundedCornerShape(
                         bottomStart = cornerRadius,
-                        bottomEnd = cornerRadius
+                        bottomEnd = cornerRadius,
                     )
                     else -> RectangleShape
                 }
@@ -273,26 +278,23 @@ fun RecentsScreen(
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     shape = itemShape,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         if (index > 0) {
                             HorizontalDivider(
                                 thickness = 0.5.dp,
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                                modifier = Modifier.padding(horizontal = 18.dp)
+                                modifier = Modifier.padding(horizontal = 18.dp),
                             )
                         }
-                        OneUiRecentRow(
-                            row = row,
-                            onClick = {
-                                if (row.savedRecord != null) {
-                                    selectedRecord = row.savedRecord
-                                } else {
-                                    onCallNumber(row.number)
-                                }
+                        OneUiRecentRow(row = row) {
+                            if (row.savedRecord != null) {
+                                selectedRecord = row.savedRecord
+                            } else {
+                                onCallNumber(row.number)
                             }
-                        )
+                        }
                     }
                 }
             }
@@ -312,22 +314,22 @@ private fun OneUiLargePhoneHeader(subtitle: String?) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 28.dp, bottom = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
             text = "Phone",
             style = MaterialTheme.typography.headlineLargeEmphasized.copy(
                 fontSize = 32.sp,
-                fontWeight = FontWeight.Medium
+                fontWeight = FontWeight.Medium,
             ),
-            color = MaterialTheme.colorScheme.onSurface
+            color = MaterialTheme.colorScheme.onSurface,
         )
         if (!subtitle.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary
+                color = MaterialTheme.colorScheme.primary,
             )
         }
     }
@@ -336,7 +338,7 @@ private fun OneUiLargePhoneHeader(subtitle: String?) {
 @Composable
 private fun OneUiRecentRow(
     row: RecentDisplayRow,
-    onClick: () -> Unit
+    onClick: () -> Unit,
 ) {
     val isMissed = row.callLogType == CallLog.Calls.MISSED_TYPE
     val directionIcon = when (row.callLogType) {
@@ -361,13 +363,13 @@ private fun OneUiRecentRow(
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             imageVector = directionIcon,
             contentDescription = null,
             tint = directionTint,
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier.size(16.dp),
         )
 
         Spacer(modifier = Modifier.width(14.dp))
@@ -377,13 +379,13 @@ private fun OneUiRecentRow(
                 text = titleText,
                 style = MaterialTheme.typography.bodyLarge.copy(
                     fontSize = 17.sp,
-                    fontWeight = FontWeight.Normal
+                    fontWeight = FontWeight.Normal,
                 ),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
             )
-            if (!row.name.isNullOrBlank() || row.durationSeconds > 0L) {
+            if (!row.name.isNullOrBlank() || (row.durationSeconds > 0L)) {
                 val meta = buildString {
                     if (!row.name.isNullOrBlank()) append(row.number)
                     if (row.durationSeconds > 0L) {
@@ -398,7 +400,7 @@ private fun OneUiRecentRow(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -408,21 +410,21 @@ private fun OneUiRecentRow(
 
         Column(
             horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
                 text = timeLabel,
                 style = MaterialTheme.typography.bodySmall.copy(
                     fontSize = 12.sp,
-                    fontFeatureSettings = "tnum"
+                    fontFeatureSettings = "tnum",
                 ),
                 color = if (isMissed) {
                     MaterialTheme.colorScheme.error
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
-                }
+                },
             )
-            if (saved != null && (saved.hasTranscript || saved.hasRecording)) {
+            if ((saved != null) && (saved.hasTranscript || saved.hasRecording)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (saved.hasTranscript) {
                         SavedMiniBadge(icon = Icons.Default.Subtitles)
@@ -440,7 +442,7 @@ private fun OneUiRecentRow(
 private fun SavedMiniBadge(icon: androidx.compose.ui.graphics.vector.ImageVector) {
     Surface(
         color = MaterialTheme.colorScheme.tertiaryContainer,
-        shape = RoundedCornerShape(5.dp)
+        shape = RoundedCornerShape(5.dp),
     ) {
         Icon(
             imageVector = icon,
@@ -448,7 +450,7 @@ private fun SavedMiniBadge(icon: androidx.compose.ui.graphics.vector.ImageVector
             tint = MaterialTheme.colorScheme.onTertiaryContainer,
             modifier = Modifier
                 .padding(3.dp)
-                .size(11.dp)
+                .size(11.dp),
         )
     }
 }
@@ -465,6 +467,6 @@ private fun formatDayBucket(timestampMillis: Long): String {
 }
 
 private fun sameDay(a: Calendar, b: Calendar): Boolean {
-    return a.get(Calendar.YEAR) == b.get(Calendar.YEAR) &&
-        a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
+    return (a[Calendar.YEAR] == b[Calendar.YEAR]) &&
+        (a[Calendar.DAY_OF_YEAR] == b[Calendar.DAY_OF_YEAR])
 }

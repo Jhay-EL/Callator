@@ -61,7 +61,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -80,7 +79,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -96,6 +94,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -136,7 +135,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
         extractDialNumber(intent)
@@ -147,8 +146,7 @@ class MainActivity : ComponentActivity() {
                 DialerMainScreen(
                     app = app,
                     initialNumber = initialDialNumber,
-                    onClearInitialNumber = { initialDialNumber = "" }
-                )
+                ) { initialDialNumber = "" }
             }
         }
     }
@@ -168,15 +166,15 @@ class MainActivity : ComponentActivity() {
 
 private data class NavItem(
     val label: String,
-    val icon: ImageVector
+    val icon: ImageVector,
 )
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun DialerMainScreen(
     app: CallatorApplication,
     initialNumber: String,
-    onClearInitialNumber: () -> Unit
+    onClearInitialNumber: () -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -194,7 +192,7 @@ private fun DialerMainScreen(
     var mainDestination by rememberSaveable { mutableStateOf(MainDestination.Tabs) }
     var settingsPage by rememberSaveable { mutableStateOf(SettingsPage.Root) }
     var recentsFilter by rememberSaveable { mutableStateOf(RecentsFilter.ALL) }
-    var isSearchOpen by rememberSaveable { mutableStateOf(false) }
+    var isSearchOpen by rememberSaveable { mutableStateOf(value = false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var dialedNumber by remember { mutableStateOf("") }
     var isDefaultDialer by remember { mutableStateOf(DefaultDialerHelper.isDefaultDialer(context)) }
@@ -202,28 +200,28 @@ private fun DialerMainScreen(
     var contacts by remember { mutableStateOf<List<ContactItem>>(emptyList()) }
     var myProfile by remember { mutableStateOf<MyProfileInfo?>(null) }
     var hasAllPermissions by remember { mutableStateOf(checkRequiredPermissions(context)) }
-    var recentsHeaderCollapsed by remember { mutableStateOf(false) }
-    var contactsHeaderCollapsed by remember { mutableStateOf(false) }
-    var showFilterMenu by remember { mutableStateOf(false) }
-    var showOverflowMenu by remember { mutableStateOf(false) }
+    var recentsHeaderCollapsed by remember { mutableStateOf(value = false) }
+    var contactsHeaderCollapsed by remember { mutableStateOf(value = false) }
+    var showFilterMenu by remember { mutableStateOf(value = false) }
+    var showOverflowMenu by remember { mutableStateOf(value = false) }
     var inspectedContact by remember { mutableStateOf<ContactItem?>(null) }
     var pendingDialNumber by remember { mutableStateOf<String?>(null) }
-    var showDefaultDialerCallPrompt by remember { mutableStateOf(false) }
+    var showDefaultDialerCallPrompt by remember { mutableStateOf(value = false) }
 
     val recentsListState = rememberLazyListState()
     val contactsListState = rememberLazyListState()
 
     val ringtonePreviewPlayer = remember(context) { CallRingtonePlayer(context) }
-    var isRingtonePreviewPlaying by remember { mutableStateOf(false) }
+    var isRingtonePreviewPlaying by remember { mutableStateOf(value = false) }
 
-    val isSettingsSubPage = mainDestination == MainDestination.Settings && settingsPage != SettingsPage.Root
+    val isSettingsSubPage = (mainDestination == MainDestination.Settings) && (settingsPage != SettingsPage.Root)
     val isKeyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val showBottomPill = mainDestination == MainDestination.Tabs &&
+    val showBottomPill = (mainDestination == MainDestination.Tabs) &&
         !isSearchOpen &&
-        inspectedContact == null &&
+        (inspectedContact == null) &&
         !isKeyboardOpen
 
-    BackHandler(enabled = inspectedContact != null || isSearchOpen || mainDestination != MainDestination.Tabs) {
+    BackHandler(enabled = (inspectedContact != null) || isSearchOpen || (mainDestination != MainDestination.Tabs)) {
         when {
             inspectedContact != null -> {
                 inspectedContact = null
@@ -232,7 +230,7 @@ private fun DialerMainScreen(
                 isSearchOpen = false
                 searchQuery = ""
             }
-            mainDestination == MainDestination.Settings && settingsPage != SettingsPage.Root -> {
+            (mainDestination == MainDestination.Settings) && (settingsPage != SettingsPage.Root) -> {
                 settingsPage = SettingsPage.Root
             }
             else -> {
@@ -245,7 +243,7 @@ private fun DialerMainScreen(
         listOf(
             NavItem("Keypad", Icons.Default.Dialpad),
             NavItem("Recents", Icons.Default.History),
-            NavItem("Contacts", Icons.Default.PersonOutline)
+            NavItem("Contacts", Icons.Default.PersonOutline),
         )
     }
 
@@ -269,7 +267,7 @@ private fun DialerMainScreen(
     }
 
     val defaultDialerLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
+        ActivityResultContracts.StartActivityForResult(),
     ) {
         val nowDefault = DefaultDialerHelper.isDefaultDialer(context)
         isDefaultDialer = nowDefault
@@ -282,7 +280,7 @@ private fun DialerMainScreen(
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
+        ActivityResultContracts.RequestMultiplePermissions(),
     ) {
         hasAllPermissions = checkRequiredPermissions(context)
         recentCalls = app.callRepository.loadRecentCalls()
@@ -290,7 +288,7 @@ private fun DialerMainScreen(
         myProfile = app.contactsRepository.loadMyProfile()
         val hasCallPhone = ContextCompat.checkSelfPermission(
             context,
-            Manifest.permission.CALL_PHONE
+            Manifest.permission.CALL_PHONE,
         ) == PackageManager.PERMISSION_GRANTED
         val numberToCall = pendingDialNumber
         if (hasCallPhone && !numberToCall.isNullOrBlank()) {
@@ -309,7 +307,7 @@ private fun DialerMainScreen(
         if (clean.isEmpty()) return
         val hasCallPhone = ContextCompat.checkSelfPermission(
             context,
-            Manifest.permission.CALL_PHONE
+            Manifest.permission.CALL_PHONE,
         ) == PackageManager.PERMISSION_GRANTED
         if (!hasCallPhone) {
             pendingDialNumber = clean
@@ -336,7 +334,7 @@ private fun DialerMainScreen(
             title = { Text("Set Callator as Default Phone") },
             text = {
                 Text(
-                    "Live translation and AI reply suggestions only appear during calls when Callator is your default Phone app. Without it, calls open in the system Phone screen."
+                    "Live translation and AI reply suggestions only appear during calls when Callator is your default Phone app. Without it, calls open in the system Phone screen.",
                 )
             },
             confirmButton = {
@@ -350,10 +348,10 @@ private fun DialerMainScreen(
                             Toast.makeText(
                                 context,
                                 "Set Callator as default Phone app in system Settings",
-                                Toast.LENGTH_LONG
+                                Toast.LENGTH_LONG,
                             ).show()
                         }
-                    }
+                    },
                 ) {
                     Text("Set as Default")
                 }
@@ -367,16 +365,16 @@ private fun DialerMainScreen(
                         if (!numberToCall.isNullOrBlank()) {
                             app.callRepository.placeOutgoingCall(numberToCall)
                         }
-                    }
+                    },
                 ) {
                     Text("Use System Phone")
                 }
-            }
+            },
         )
     }
 
     val ringtonePickerLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
+        ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             val pickedUri: Uri? = result.data?.let { data ->
@@ -392,7 +390,7 @@ private fun DialerMainScreen(
                     app.settingsRepository.setRingtoneSelection(
                         mode = RingtoneMode.SILENT,
                         customUri = "",
-                        customTitle = ""
+                        customTitle = "",
                     )
                 }
 
@@ -400,7 +398,7 @@ private fun DialerMainScreen(
                     app.settingsRepository.setRingtoneSelection(
                         mode = RingtoneMode.SYSTEM_DEFAULT,
                         customUri = "",
-                        customTitle = ""
+                        customTitle = "",
                     )
                 }
 
@@ -409,7 +407,7 @@ private fun DialerMainScreen(
                     app.settingsRepository.setRingtoneSelection(
                         mode = RingtoneMode.CUSTOM,
                         customUri = pickedUri.toString(),
-                        customTitle = title
+                        customTitle = title,
                     )
                 }
             }
@@ -436,9 +434,9 @@ private fun DialerMainScreen(
                 contacts = updatedContacts
                 myProfile = app.contactsRepository.loadMyProfile()
                 inspectedContact?.let { current ->
-                    inspectedContact = updatedContacts.firstOrNull {
-                        (current.contactId > 0L && it.contactId == current.contactId) ||
-                            it.id == current.id
+                    inspectedContact = updatedContacts.firstOrNull { (id, _, _, _, _, contactId) ->
+                        ((current.contactId > 0L) && (contactId == current.contactId)) ||
+                            (id == current.id)
                     } ?: current
                 }
             }
@@ -448,18 +446,18 @@ private fun DialerMainScreen(
     }
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background
+        containerColor = MaterialTheme.colorScheme.background,
     ) { innerPadding ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = innerPadding.calculateTopPadding())
+                .padding(top = innerPadding.calculateTopPadding()),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 16.dp)
-                    .imePadding()
+                    .imePadding(),
             ) {
                 Spacer(modifier = Modifier.height(6.dp))
                 val headerFadeSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
@@ -474,32 +472,32 @@ private fun DialerMainScreen(
                     transitionSpec = {
                         fadeIn(headerFadeSpec) togetherWith fadeOut(headerFadeSpec)
                     },
-                    label = "main_header_transition"
+                    label = "main_header_transition",
                 ) { headerMode ->
                     when {
-                        headerMode == "contact_detail" || headerMode == "search" -> Unit
+                        (headerMode == "contact_detail") || (headerMode == "search") -> Unit
 
                         headerMode == "ai_notes" -> {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 IconButton(onClick = { mainDestination = MainDestination.Tabs }) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                        contentDescription = "Back"
+                                        contentDescription = "Back",
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "AI Notes",
-                                        style = MaterialTheme.typography.titleLargeEmphasized
+                                        style = MaterialTheme.typography.titleLargeEmphasized,
                                     )
                                     Text(
                                         text = "Personal profile & call intentions",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                             }
@@ -510,32 +508,34 @@ private fun DialerMainScreen(
                             val subtitle = if (isSettingsSubPage) settingsPage.subtitle else null
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                IconButton(onClick = {
-                                    if (isSettingsSubPage) {
-                                        settingsPage = SettingsPage.Root
-                                    } else {
-                                        mainDestination = MainDestination.Tabs
-                                    }
-                                }) {
+                                IconButton(
+                                    onClick = {
+                                        if (isSettingsSubPage) {
+                                            settingsPage = SettingsPage.Root
+                                        } else {
+                                            mainDestination = MainDestination.Tabs
+                                        }
+                                    },
+                                ) {
                                     Icon(
                                         imageVector = Icons.Default.ChevronLeft,
                                         contentDescription = "Back",
-                                        modifier = Modifier.size(30.dp)
+                                        modifier = Modifier.size(30.dp),
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = title,
-                                        style = MaterialTheme.typography.titleLargeEmphasized
+                                        style = MaterialTheme.typography.titleLargeEmphasized,
                                     )
                                     subtitle?.let { sub ->
                                         Text(
                                             text = sub,
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
                                 }
@@ -547,22 +547,22 @@ private fun DialerMainScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                val collapsedTitle = when {
-                                    selectedTab == 1 && recentsHeaderCollapsed -> "Phone"
-                                    selectedTab == 2 && contactsHeaderCollapsed -> "Phone"
+                                val collapsedTitle = when (selectedTab) {
+                                    1 -> if (recentsHeaderCollapsed) "Phone" else null
+                                    2 -> if (contactsHeaderCollapsed) "Phone" else null
                                     else -> null
                                 }
-                                if (collapsedTitle != null) {
+                                collapsedTitle?.let { title ->
                                     Text(
-                                        text = collapsedTitle,
+                                        text = title,
                                         style = MaterialTheme.typography.titleLarge.copy(
                                             fontSize = 21.sp,
-                                            fontWeight = FontWeight.SemiBold
+                                            fontWeight = FontWeight.SemiBold,
                                         ),
                                         color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.padding(start = 6.dp)
+                                        modifier = Modifier.padding(start = 6.dp),
                                     )
                                 }
                                 Spacer(modifier = Modifier.weight(1f))
@@ -592,7 +592,7 @@ private fun DialerMainScreen(
                                         } else {
                                             app.onDeviceTranslationManager.refreshStatusAsync(force = true)
                                         }
-                                    }
+                                    },
                                 )
 
                                 if (selectedTab == 1) {
@@ -605,14 +605,14 @@ private fun DialerMainScreen(
                                                     MaterialTheme.colorScheme.primary
                                                 } else {
                                                     MaterialTheme.colorScheme.onSurface
-                                                }
+                                                },
                                             )
                                         }
                                         OneUiPopupMenu(
                                             expanded = showFilterMenu,
                                             onDismissRequest = { showFilterMenu = false },
                                             minWidth = 220.dp,
-                                            maxWidth = 264.dp
+                                            maxWidth = 264.dp,
                                         ) {
                                             RecentsFilter.entries.forEachIndexed { index, option ->
                                                 if (index > 0) {
@@ -624,7 +624,7 @@ private fun DialerMainScreen(
                                                     onClick = {
                                                         recentsFilter = option
                                                         showFilterMenu = false
-                                                    }
+                                                    },
                                                 )
                                             }
                                         }
@@ -632,38 +632,42 @@ private fun DialerMainScreen(
                                 }
 
                                 if (selectedTab == 2) {
-                                    IconButton(onClick = {
-                                        val insertIntent = Intent(
-                                            Intent.ACTION_INSERT,
-                                            ContactsContract.Contacts.CONTENT_URI
-                                        ).apply {
-                                            putExtra("finishActivityOnSaveCompleted", true)
-                                        }
-                                        runCatching { context.startActivity(insertIntent) }
-                                            .onFailure {
-                                                Toast.makeText(
-                                                    context,
-                                                    "No Contacts app available",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
+                                    IconButton(
+                                        onClick = {
+                                            val insertIntent = Intent(
+                                                Intent.ACTION_INSERT,
+                                                ContactsContract.Contacts.CONTENT_URI,
+                                            ).apply {
+                                                putExtra("finishActivityOnSaveCompleted", true)
                                             }
-                                    }) {
+                                            runCatching { context.startActivity(insertIntent) }
+                                                .onFailure {
+                                                    Toast.makeText(
+                                                        context,
+                                                        "No Contacts app available",
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                }
+                                        },
+                                    ) {
                                         Icon(
                                             imageVector = Icons.Default.Add,
                                             contentDescription = "Add contact",
-                                            tint = MaterialTheme.colorScheme.onSurface
+                                            tint = MaterialTheme.colorScheme.onSurface,
                                         )
                                     }
                                 }
 
-                                IconButton(onClick = {
-                                    contacts = app.contactsRepository.loadContacts()
-                                    isSearchOpen = true
-                                }) {
+                                IconButton(
+                                    onClick = {
+                                        contacts = app.contactsRepository.loadContacts()
+                                        isSearchOpen = true
+                                    },
+                                ) {
                                     Icon(
                                         imageVector = Icons.Default.Search,
                                         contentDescription = "Search contacts",
-                                        tint = MaterialTheme.colorScheme.onSurface
+                                        tint = MaterialTheme.colorScheme.onSurface,
                                     )
                                 }
 
@@ -672,12 +676,12 @@ private fun DialerMainScreen(
                                         Icon(
                                             imageVector = Icons.Default.MoreVert,
                                             contentDescription = "More options",
-                                            tint = MaterialTheme.colorScheme.onSurface
+                                            tint = MaterialTheme.colorScheme.onSurface,
                                         )
                                     }
                                     OneUiPopupMenu(
                                         expanded = showOverflowMenu,
-                                        onDismissRequest = { showOverflowMenu = false }
+                                        onDismissRequest = { showOverflowMenu = false },
                                     ) {
                                         OneUiPopupMenuItem(
                                             title = "AI Notes",
@@ -687,7 +691,7 @@ private fun DialerMainScreen(
                                             onClick = {
                                                 showOverflowMenu = false
                                                 mainDestination = MainDestination.AiNotes
-                                            }
+                                            },
                                         )
                                         OneUiPopupMenuDivider()
                                         OneUiPopupMenuItem(
@@ -699,7 +703,7 @@ private fun DialerMainScreen(
                                                 showOverflowMenu = false
                                                 settingsPage = SettingsPage.Root
                                                 mainDestination = MainDestination.Settings
-                                            }
+                                            },
                                         )
                                     }
                                 }
@@ -717,31 +721,31 @@ private fun DialerMainScreen(
                             },
                             color = MaterialTheme.colorScheme.primaryContainer,
                             shape = MaterialTheme.shapes.extraLarge,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .size(30.dp)
                                         .clip(MaterialShapes.SoftBurst.toShape())
                                         .background(MaterialTheme.colorScheme.primary),
-                                    contentAlignment = Alignment.Center
+                                    contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Call,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(16.dp),
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Text(
                                     text = "Return to Active Call (${activeCall?.phoneNumber.orEmpty()})",
                                     style = MaterialTheme.typography.titleSmallEmphasized,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 )
                             }
                         }
@@ -763,12 +767,11 @@ private fun DialerMainScreen(
                         fadeIn(tabFadeSpec) togetherWith fadeOut(tabFadeSpec)
                     },
                     label = "dialer_tab_transition",
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
                 ) { viewState ->
                     when (viewState) {
                         -2 -> {
-                            val selected = inspectedContact
-                            if (selected != null) {
+                            inspectedContact?.let { selected ->
                                 ContactDetailScreen(
                                     contact = selected,
                                     allContactEntries = contacts,
@@ -779,7 +782,7 @@ private fun DialerMainScreen(
                                     onCallNumber = { number ->
                                         requestOutgoingCall(number)
                                     },
-                                    onDeleteSavedRecord = app.callHistoryStore::deleteRecord
+                                    onDeleteSavedRecord = app.callHistoryStore::deleteRecord,
                                 )
                             }
                         }
@@ -791,13 +794,13 @@ private fun DialerMainScreen(
                             onOpenContact = { contact ->
                                 inspectedContact = contact
                             },
-                            onCallContact = { contact ->
-                                requestOutgoingCall(contact.phoneNumber)
+                            onCallContact = { (_, _, phoneNumber) ->
+                                requestOutgoingCall(phoneNumber)
                             },
                             onClose = {
                                 isSearchOpen = false
                                 searchQuery = ""
-                            }
+                            },
                         )
 
                         0 -> KeypadScreen(
@@ -819,11 +822,11 @@ private fun DialerMainScreen(
                                             Toast.makeText(
                                                 context,
                                                 "No Contacts app available to save contact",
-                                                Toast.LENGTH_SHORT
+                                                Toast.LENGTH_SHORT,
                                             ).show()
                                         }
                                 }
-                            }
+                            },
                         )
 
                         1 -> RecentsScreen(
@@ -836,7 +839,7 @@ private fun DialerMainScreen(
                             },
                             onDeleteSavedRecord = app.callHistoryStore::deleteRecord,
                             onHeaderCollapsedChange = { recentsHeaderCollapsed = it },
-                            listState = recentsListState
+                            listState = recentsListState,
                         )
 
                         2 -> ContactsScreen(
@@ -853,19 +856,19 @@ private fun DialerMainScreen(
                             onOpenFavoritesSetup = {
                                 val viewIntent = Intent(
                                     Intent.ACTION_VIEW,
-                                    ContactsContract.Contacts.CONTENT_URI
+                                    ContactsContract.Contacts.CONTENT_URI,
                                 )
                                 runCatching { context.startActivity(viewIntent) }
                                     .onFailure {
                                         Toast.makeText(
                                             context,
                                             "No Contacts app available",
-                                            Toast.LENGTH_SHORT
+                                            Toast.LENGTH_SHORT,
                                         ).show()
                                     }
                             },
                             onHeaderCollapsedChange = { contactsHeaderCollapsed = it },
-                            listState = contactsListState
+                            listState = contactsListState,
                         )
 
                         3 -> AiContextScreen(
@@ -879,7 +882,7 @@ private fun DialerMainScreen(
                             onCreateIntention = app.callIntentionRepository::createIntention,
                             onUpdateIntention = app.callIntentionRepository::updateIntention,
                             onDeleteIntention = app.callIntentionRepository::deleteIntention,
-                            isKeyboardOpen = isKeyboardOpen
+                            isKeyboardOpen = isKeyboardOpen,
                         )
 
                         else -> SettingsScreen(
@@ -914,7 +917,7 @@ private fun DialerMainScreen(
                                     RingtoneMode.CUSTOM ->
                                         settings.customRingtoneUri
                                             .takeIf { it.isNotBlank() }
-                                            ?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                                            ?.let { runCatching { it.toUri() }.getOrNull() }
                                             ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
                                 }
                                 val pickerIntent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
@@ -929,18 +932,18 @@ private fun DialerMainScreen(
                                         Toast.makeText(
                                             context,
                                             "Unable to open ringtone picker",
-                                            Toast.LENGTH_SHORT
+                                            Toast.LENGTH_SHORT,
                                         ).show()
                                     }
                             },
                             onToggleRingtonePreview = {
-                                if (isRingtonePreviewPlaying) {
+                                isRingtonePreviewPlaying = if (isRingtonePreviewPlaying) {
                                     ringtonePreviewPlayer.stop()
-                                    isRingtonePreviewPlaying = false
+                                    false
                                 } else {
-                                    isRingtonePreviewPlaying = ringtonePreviewPlayer.startPreview(
+                                    ringtonePreviewPlayer.startPreview(
                                         mode = settings.ringtoneMode,
-                                        customUriString = settings.customRingtoneUri
+                                        customUriString = settings.customRingtoneUri,
                                     )
                                 }
                             },
@@ -966,7 +969,7 @@ private fun DialerMainScreen(
                                     else ->
                                         app.onDeviceSuggestionClient.refreshStatusAsync()
                                 }
-                            }
+                            },
                         )
                     }
                 }
@@ -978,11 +981,11 @@ private fun DialerMainScreen(
                 exit = fadeOut() + slideOutVertically { it },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .zIndex(1f)
+                    .zIndex(1f),
             ) {
                 Box(
                     modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.BottomCenter
+                    contentAlignment = Alignment.BottomCenter,
                 ) {
                     Box(
                         modifier = Modifier
@@ -993,10 +996,10 @@ private fun DialerMainScreen(
                                     colors = listOf(
                                         Color.Transparent,
                                         Color(0xCC0B0B0D),
-                                        Color(0xFF0B0B0D)
-                                    )
-                                )
-                            )
+                                        Color(0xFF0B0B0D),
+                                    ),
+                                ),
+                            ),
                     )
 
                     OneUiBottomFloatingPill(
@@ -1012,7 +1015,7 @@ private fun DialerMainScreen(
                         },
                         modifier = Modifier
                             .navigationBarsPadding()
-                            .padding(bottom = 14.dp)
+                            .padding(bottom = 14.dp),
                     )
                 }
             }
@@ -1025,21 +1028,21 @@ private fun OneUiBottomFloatingPill(
     navItems: List<NavItem>,
     selectedTab: Int,
     onSelectTab: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     Surface(
         shape = RoundedCornerShape(50),
         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
         border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.10f)),
         shadowElevation = 12.dp,
-        modifier = modifier
+        modifier = modifier,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            navItems.forEachIndexed { index, item ->
+            navItems.forEachIndexed { index, (label, icon) ->
                 val selected = selectedTab == index
                 val interactionSource = remember { MutableInteractionSource() }
                 Column(
@@ -1048,28 +1051,27 @@ private fun OneUiBottomFloatingPill(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .background(
-                            if (selected) Color.White.copy(alpha = 0.12f) else Color.Transparent
+                            if (selected) Color.White.copy(alpha = 0.12f) else Color.Transparent,
                         )
                         .clickable(
                             interactionSource = interactionSource,
                             indication = null,
-                            onClick = { onSelectTab(index) }
-                        )
-                        .padding(horizontal = 22.dp, vertical = 7.dp)
+                        ) { onSelectTab(index) }
+                        .padding(horizontal = 22.dp, vertical = 7.dp),
                 ) {
                     Icon(
-                        imageVector = item.icon,
-                        contentDescription = item.label,
+                        imageVector = icon,
+                        contentDescription = label,
                         tint = if (selected) {
                             MaterialTheme.colorScheme.onSurface
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(20.dp),
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = item.label,
+                        text = label,
                         fontSize = 11.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                         color = if (selected) {
@@ -1077,7 +1079,7 @@ private fun OneUiBottomFloatingPill(
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                        maxLines = 1
+                        maxLines = 1,
                     )
                 }
             }
@@ -1092,7 +1094,7 @@ private fun requiredPermissions(): Array<String> {
         Manifest.permission.READ_CALL_LOG,
         Manifest.permission.WRITE_CALL_LOG,
         Manifest.permission.READ_CONTACTS,
-        Manifest.permission.RECORD_AUDIO
+        Manifest.permission.RECORD_AUDIO,
     )
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         list.add(Manifest.permission.POST_NOTIFICATIONS)

@@ -44,8 +44,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.callator.network.OnDeviceLocalStatus
 import com.callator.shizuku.ShizukuStatus
 import kotlinx.coroutines.delay
+import kotlin.time.Duration.Companion.seconds
 
 private enum class HealthLevel {
     GREEN,
@@ -59,7 +61,7 @@ private data class ChecklistEntry(
     val title: String,
     val subtitle: String,
     val actionLabel: String?,
-    val onAction: () -> Unit
+    val onAction: () -> Unit,
 )
 
 @Composable
@@ -67,25 +69,25 @@ fun SetupStatusIndicator(
     isDefaultDialer: Boolean,
     shizukuStatus: ShizukuStatus,
     hasAllPermissions: Boolean,
-    onDeviceLocalStatus: com.callator.network.OnDeviceLocalStatus,
+    onDeviceLocalStatus: OnDeviceLocalStatus,
     onRequestDefaultDialer: () -> Unit,
     onRequestPermissions: () -> Unit,
     onGrantShizuku: () -> Unit,
     onRefreshShizuku: () -> Unit,
     onPrepareOnDeviceLocal: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(value = false) }
 
     val shizukuReady = shizukuStatus == ShizukuStatus.READY
-    val localModelsReady = onDeviceLocalStatus is com.callator.network.OnDeviceLocalStatus.Ready
+    val localModelsReady = onDeviceLocalStatus is OnDeviceLocalStatus.Ready
     val localModelsFatal =
-        onDeviceLocalStatus is com.callator.network.OnDeviceLocalStatus.Unavailable ||
-            onDeviceLocalStatus is com.callator.network.OnDeviceLocalStatus.Error
+        (onDeviceLocalStatus is OnDeviceLocalStatus.Unavailable) ||
+            (onDeviceLocalStatus is OnDeviceLocalStatus.Error)
     val passedCount = listOf(isDefaultDialer, hasAllPermissions, shizukuReady, localModelsReady).count { it }
     val healthLevel = when {
         passedCount == 4 -> HealthLevel.GREEN
-        localModelsFatal || shizukuStatus == ShizukuStatus.NOT_INSTALLED || passedCount <= 1 -> HealthLevel.RED
+        localModelsFatal || (shizukuStatus == ShizukuStatus.NOT_INSTALLED) || (passedCount <= 1) -> HealthLevel.RED
         else -> HealthLevel.ORANGE
     }
 
@@ -100,39 +102,39 @@ fun SetupStatusIndicator(
         HealthLevel.RED -> "Not Configured"
     }
 
-    var showGreenIndicator by remember { mutableStateOf(true) }
+    var showGreenIndicator by remember { mutableStateOf(value = true) }
     LaunchedEffect(healthLevel) {
         if (healthLevel == HealthLevel.GREEN) {
             showGreenIndicator = true
-            delay(3_000L)
+            delay(3.seconds)
             showGreenIndicator = false
         } else {
             showGreenIndicator = true
         }
     }
-    val showIndicator = healthLevel != HealthLevel.GREEN || showGreenIndicator || expanded
+    val showIndicator = (healthLevel != HealthLevel.GREEN) || showGreenIndicator || expanded
 
     val (shizukuTitle, shizukuSubtitle, shizukuActionLabel, shizukuAction) = when (shizukuStatus) {
-        ShizukuStatus.READY -> Quad("Shizuku active", "Authorized for caller downlink", null, {})
+        ShizukuStatus.READY -> Quad("Shizuku active", "Authorized for caller downlink", null) {}
         ShizukuStatus.PERMISSION_REQUIRED -> Quad(
             "Authorize Shizuku",
             "Grant Callator permission",
             "Authorize",
-            onGrantShizuku
+            onGrantShizuku,
         )
 
         ShizukuStatus.NOT_RUNNING -> Quad(
             "Shizuku not running",
             "Start via Wireless Debugging",
             "Refresh",
-            onRefreshShizuku
+            onRefreshShizuku,
         )
 
         ShizukuStatus.NOT_INSTALLED -> Quad(
             "Shizuku not installed",
             "Required for caller-only audio",
             "Refresh",
-            onRefreshShizuku
+            onRefreshShizuku,
         )
     }
 
@@ -143,7 +145,7 @@ fun SetupStatusIndicator(
             title = if (isDefaultDialer) "Default Phone App" else "Set Default Phone App",
             subtitle = if (isDefaultDialer) "Active" else "Needed for in-call translation & AI",
             actionLabel = if (isDefaultDialer) null else "Set",
-            onAction = onRequestDefaultDialer
+            onAction = onRequestDefaultDialer,
         ),
         ChecklistEntry(
             ok = hasAllPermissions,
@@ -151,7 +153,7 @@ fun SetupStatusIndicator(
             title = if (hasAllPermissions) "Permissions" else "Phone & Notifications",
             subtitle = if (hasAllPermissions) "Granted" else "Contacts, calls & alerts",
             actionLabel = if (hasAllPermissions) null else "Grant",
-            onAction = onRequestPermissions
+            onAction = onRequestPermissions,
         ),
         ChecklistEntry(
             ok = shizukuReady,
@@ -159,43 +161,41 @@ fun SetupStatusIndicator(
             title = shizukuTitle,
             subtitle = shizukuSubtitle,
             actionLabel = shizukuActionLabel,
-            onAction = shizukuAction
+            onAction = shizukuAction,
         ),
         ChecklistEntry(
             ok = localModelsReady,
             isCritical = localModelsFatal,
             title = when (onDeviceLocalStatus) {
-                is com.callator.network.OnDeviceLocalStatus.Ready -> "Offline AI Models Ready"
-                is com.callator.network.OnDeviceLocalStatus.Downloadable -> "Offline AI Models Needed"
-                is com.callator.network.OnDeviceLocalStatus.Downloading -> "Downloading Offline Models..."
-                com.callator.network.OnDeviceLocalStatus.Checking -> "Checking Offline Models..."
-                is com.callator.network.OnDeviceLocalStatus.Unavailable,
-                is com.callator.network.OnDeviceLocalStatus.Error -> "Offline AI Unavailable"
+                is OnDeviceLocalStatus.Ready -> "Offline AI Models Ready"
+                is OnDeviceLocalStatus.Downloadable -> "Offline AI Models Needed"
+                is OnDeviceLocalStatus.Downloading -> "Downloading Offline Models..."
+                OnDeviceLocalStatus.Checking -> "Checking Offline Models..."
+                is OnDeviceLocalStatus.Unavailable, is OnDeviceLocalStatus.Error -> "Offline AI Unavailable"
             },
             subtitle = when (onDeviceLocalStatus) {
-                is com.callator.network.OnDeviceLocalStatus.Ready ->
+                is OnDeviceLocalStatus.Ready ->
                     "${onDeviceLocalStatus.asrModeLabel} · ${onDeviceLocalStatus.translatorLabel}"
-                is com.callator.network.OnDeviceLocalStatus.Downloadable -> onDeviceLocalStatus.summary
-                is com.callator.network.OnDeviceLocalStatus.Downloading -> onDeviceLocalStatus.summary
-                com.callator.network.OnDeviceLocalStatus.Checking -> "Verifying local speech & IT→EN pack"
-                is com.callator.network.OnDeviceLocalStatus.Unavailable -> onDeviceLocalStatus.reason
-                is com.callator.network.OnDeviceLocalStatus.Error -> onDeviceLocalStatus.message
+                is OnDeviceLocalStatus.Downloadable -> onDeviceLocalStatus.summary
+                is OnDeviceLocalStatus.Downloading -> onDeviceLocalStatus.summary
+                OnDeviceLocalStatus.Checking -> "Verifying local speech & IT→EN pack"
+                is OnDeviceLocalStatus.Unavailable -> onDeviceLocalStatus.reason
+                is OnDeviceLocalStatus.Error -> onDeviceLocalStatus.message
             },
             actionLabel = when (onDeviceLocalStatus) {
-                is com.callator.network.OnDeviceLocalStatus.Downloadable -> "Download"
-                is com.callator.network.OnDeviceLocalStatus.Unavailable,
-                is com.callator.network.OnDeviceLocalStatus.Error -> "Retry"
+                is OnDeviceLocalStatus.Downloadable -> "Download"
+                is OnDeviceLocalStatus.Unavailable, is OnDeviceLocalStatus.Error -> "Retry"
                 else -> null
             },
-            onAction = onPrepareOnDeviceLocal
-        )
+            onAction = onPrepareOnDeviceLocal,
+        ),
     )
 
     AnimatedVisibility(
         visible = showIndicator,
         enter = fadeIn() + expandHorizontally(),
         exit = fadeOut() + shrinkHorizontally(),
-        modifier = modifier
+        modifier = modifier,
     ) {
         Box {
             Box(
@@ -207,13 +207,13 @@ fun SetupStatusIndicator(
                     .clickable {
                         onRefreshShizuku()
                         expanded = true
-                    }
+                    },
             ) {
                 Box(
                     modifier = Modifier
                         .size(12.dp)
                         .clip(CircleShape)
-                        .background(indicatorColor)
+                        .background(indicatorColor),
                 )
             }
 
@@ -222,91 +222,91 @@ fun SetupStatusIndicator(
                 onDismissRequest = { expanded = false },
                 shape = MaterialTheme.shapes.extraLarge,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.widthIn(min = 310.dp, max = 360.dp)
+                modifier = Modifier.widthIn(min = 310.dp, max = 360.dp),
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
                     ) {
                         Box(
                             modifier = Modifier
                                 .size(10.dp)
                                 .clip(CircleShape)
-                                .background(indicatorColor)
+                                .background(indicatorColor),
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = statusSummary,
                             style = MaterialTheme.typography.titleSmallEmphasized,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
                         )
                     }
 
-                    items.forEachIndexed { index, entry ->
+                    items.forEachIndexed { index, (ok, isCritical, title, subtitle, actionLabel, onAction) ->
                         val icon = when {
-                            entry.ok -> Icons.Default.CheckCircle
-                            entry.isCritical -> Icons.Default.Error
+                            ok -> Icons.Default.CheckCircle
+                            isCritical -> Icons.Default.Error
                             else -> Icons.Default.Warning
                         }
                         val tint = when {
-                            entry.ok -> Color(0xFF22C55E)
-                            entry.isCritical -> Color(0xFFEF4444)
+                            ok -> Color(0xFF22C55E)
+                            isCritical -> Color(0xFFEF4444)
                             else -> Color(0xFFF59E0B)
                         }
 
                         SegmentedListItem(
                             onClick = {
-                                if (entry.actionLabel != null) {
+                                if (actionLabel != null) {
                                     expanded = false
-                                    entry.onAction()
+                                    onAction()
                                 }
                             },
-                            enabled = entry.actionLabel != null,
+                            enabled = actionLabel != null,
                             shapes = ListItemDefaults.segmentedShapes(index, items.size),
                             colors = ListItemDefaults.segmentedColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                             ),
                             leadingContent = {
                                 Icon(
                                     imageVector = icon,
                                     contentDescription = null,
                                     tint = tint,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(18.dp),
                                 )
                             },
                             supportingContent = {
                                 Text(
-                                    text = entry.subtitle,
-                                    style = MaterialTheme.typography.bodySmall
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
                                 )
                             },
-                            trailingContent = if (entry.actionLabel != null) {
+                            trailingContent = if (actionLabel != null) {
                                 {
                                     FilledTonalButton(
                                         onClick = {
                                             expanded = false
-                                            entry.onAction()
+                                            onAction()
                                         },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                     ) {
                                         Text(
-                                            text = entry.actionLabel,
-                                            style = MaterialTheme.typography.labelMedium
+                                            text = actionLabel,
+                                            style = MaterialTheme.typography.labelMedium,
                                         )
                                     }
                                 }
-                            } else null
+                            } else null,
                         ) {
                             Text(
-                                text = entry.title,
+                                text = title,
                                 style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
                             )
                         }
                     }

@@ -65,28 +65,27 @@ private val OneUiAvatarPalette = listOf(
     Color(0xFF72CFA6),
     Color(0xFFA794F2),
     Color(0xFFE68BB5),
-    Color(0xFFE6AE55)
+    Color(0xFFE6AE55),
 )
 
 private val OneUiFavoritesAmber = Color(0xFFF5B433)
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ContactsScreen(
     contacts: List<ContactItem>,
+    onOpenContact: (ContactItem) -> Unit,
+    modifier: Modifier = Modifier,
     activeProfileTitle: String = "",
     myProfilePhotoUri: String? = null,
     myProfileName: String? = null,
-    onOpenContact: (ContactItem) -> Unit,
     onOpenAiNotes: () -> Unit = {},
     onOpenFavoritesSetup: () -> Unit = {},
     onHeaderCollapsedChange: (Boolean) -> Unit = {},
     listState: LazyListState = rememberLazyListState(),
-    modifier: Modifier = Modifier
 ) {
     val isHeaderCollapsed by remember {
         derivedStateOf {
-            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 90
+            (listState.firstVisibleItemIndex > 0) || (listState.firstVisibleItemScrollOffset > 90)
         }
     }
 
@@ -95,27 +94,32 @@ fun ContactsScreen(
     }
 
     val favoriteContacts = remember(contacts) {
-        contacts.filter { it.isStarred }
+        contacts.filter { (_, _, _, _, isStarred) -> isStarred }
     }
 
     val groupedContacts = remember(contacts) {
-        val grouped = contacts.groupBy { contact ->
-            val firstChar = contact.name.trim().firstOrNull()?.uppercaseChar()
-            if (firstChar != null && firstChar.isLetter()) {
+        val grouped = contacts.groupBy { (_, name) ->
+            val firstChar = name.trim().firstOrNull()?.uppercaseChar()
+            if ((firstChar != null) && firstChar.isLetter()) {
                 firstChar.toString()
             } else {
                 "#"
             }
         }
         grouped.entries
-            .sortedWith(compareBy<Map.Entry<String, List<ContactItem>>> { it.key == "#" }.thenBy { it.key })
-            .map { it.key to it.value }
+            .asSequence()
+            .sortedWith(
+                compareBy<Map.Entry<String, List<ContactItem>>> { (key) -> key == "#" }
+                    .thenBy { (key) -> key },
+            )
+            .map { (key, value) -> key to value }
+            .toList()
     }
 
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 132.dp)
+        contentPadding = PaddingValues(bottom = 132.dp),
     ) {
         item(key = "oneui_contacts_header") {
             OneUiContactsLargeHeader(count = contacts.size)
@@ -131,11 +135,11 @@ fun ContactsScreen(
                             imageVector = Icons.Default.Star,
                             contentDescription = null,
                             tint = Color.White,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(20.dp),
                         )
                     },
                     title = "Add your favorite contacts",
-                    onClick = onOpenFavoritesSetup
+                    onClick = onOpenFavoritesSetup,
                 )
                 Spacer(modifier = Modifier.height(14.dp))
             }
@@ -145,14 +149,14 @@ fun ContactsScreen(
             }
             itemsIndexed(
                 items = favoriteContacts,
-                key = { _, c -> "fav_${c.id}" }
+                key = { _, (id) -> "fav_$id" },
             ) { index, contact ->
                 OneUiContactSheetItem(
                     index = index,
                     totalCount = favoriteContacts.size,
                     contact = contact,
                     showStarBadge = true,
-                    onClick = { onOpenContact(contact) }
+                    onClick = { onOpenContact(contact) },
                 )
             }
             item(key = "oneui_favorites_spacer") {
@@ -171,19 +175,19 @@ fun ContactsScreen(
                         ContactPhotoAvatar(
                             name = profileLabel,
                             photoUri = myProfilePhotoUri,
-                            size = 38.dp
+                            size = 38.dp,
                         )
                     } else {
                         Icon(
                             imageVector = Icons.Default.GraphicEq,
                             contentDescription = null,
                             tint = Color.White,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 },
                 title = profileLabel,
-                onClick = onOpenAiNotes
+                onClick = onOpenAiNotes,
             )
             Spacer(modifier = Modifier.height(14.dp))
         }
@@ -192,7 +196,7 @@ fun ContactsScreen(
             item(key = "oneui_contacts_empty") {
                 ContactsEmptyState(
                     title = "No contacts loaded",
-                    subtitle = "Grant Contacts permission in Setup Status to browse and dial contacts."
+                    subtitle = "Grant Contacts permission in Setup Status to browse and dial contacts.",
                 )
             }
         } else {
@@ -202,13 +206,13 @@ fun ContactsScreen(
                 }
                 itemsIndexed(
                     items = groupItems,
-                    key = { _, c -> "contact_${letter}_${c.id}" }
+                    key = { _, (id) -> "contact_${letter}_$id" },
                 ) { index, contact ->
                     OneUiContactSheetItem(
                         index = index,
                         totalCount = groupItems.size,
                         contact = contact,
-                        onClick = { onOpenContact(contact) }
+                        onClick = { onOpenContact(contact) },
                     )
                 }
                 item(key = "letter_spacer_$letter") {
@@ -227,7 +231,7 @@ fun ContactSearchOverlay(
     onOpenContact: (ContactItem) -> Unit,
     onCallContact: (ContactItem) -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) {
@@ -239,12 +243,12 @@ fun ContactSearchOverlay(
         if (q.isEmpty()) {
             contacts
         } else {
-            val digitsQuery = q.filter { it.isDigit() || it == '+' }
-            contacts.filter { contact ->
-                contact.name.lowercase().contains(q) ||
-                    contact.phoneNumber.lowercase().contains(q) ||
+            val digitsQuery = q.filter { it.isDigit() || (it == '+') }
+            contacts.filter { (_, name, phoneNumber) ->
+                name.lowercase().contains(q) ||
+                    phoneNumber.lowercase().contains(q) ||
                     (digitsQuery.isNotEmpty() &&
-                        contact.phoneNumber.filter { it.isDigit() || it == '+' }.contains(digitsQuery))
+                        phoneNumber.filter { it.isDigit() || (it == '+') }.contains(digitsQuery))
             }
         }
     }
@@ -254,12 +258,12 @@ fun ContactSearchOverlay(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onClose) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Close search"
+                    contentDescription = "Close search",
                 )
             }
             OutlinedTextField(
@@ -280,11 +284,11 @@ fun ContactSearchOverlay(
                     focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                     unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                     focusedBorderColor = Color.Transparent,
-                    unfocusedBorderColor = Color.Transparent
+                    unfocusedBorderColor = Color.Transparent,
                 ),
                 modifier = Modifier
                     .weight(1f)
-                    .focusRequester(focusRequester)
+                    .focusRequester(focusRequester),
             )
         }
 
@@ -297,22 +301,21 @@ fun ContactSearchOverlay(
                     "Grant Contacts permission in Setup Status to search phone contacts."
                 } else {
                     "Try a different name or phone number."
-                }
+                },
             )
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 32.dp)
+                contentPadding = PaddingValues(bottom = 32.dp),
             ) {
-                itemsIndexed(filtered, key = { _, item -> "search_${item.id}" }) { index, contact ->
+                itemsIndexed(filtered, key = { _, (id) -> "search_$id" }) { index, contact ->
                     OneUiContactSheetItem(
                         index = index,
                         totalCount = filtered.size,
                         contact = contact,
                         showSublineAndCall = true,
                         onClick = { onOpenContact(contact) },
-                        onQuickCall = { onCallContact(contact) }
-                    )
+                    ) { onCallContact(contact) }
                 }
             }
         }
@@ -325,21 +328,21 @@ private fun OneUiContactsLargeHeader(count: Int) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 28.dp, bottom = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
             text = "Phone",
             style = MaterialTheme.typography.headlineLargeEmphasized.copy(
                 fontSize = 32.sp,
-                fontWeight = FontWeight.Medium
+                fontWeight = FontWeight.Medium,
             ),
-            color = MaterialTheme.colorScheme.onSurface
+            color = MaterialTheme.colorScheme.onSurface,
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = if (count == 1) "1 contact" else "$count contacts",
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -352,7 +355,7 @@ private fun OneUiSectionLabel(label: String) {
         fontSize = 13.sp,
         fontWeight = FontWeight.Medium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 16.dp, bottom = 6.dp)
+        modifier = Modifier.padding(start = 16.dp, bottom = 6.dp),
     )
 }
 
@@ -361,26 +364,26 @@ private fun OneUiActionPillCard(
     badgeColor: Color,
     badgeContent: @Composable () -> Unit,
     title: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(26.dp),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onClick)
                 .padding(horizontal = 18.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
                     .size(38.dp)
                     .clip(CircleShape)
                     .background(badgeColor),
-                contentAlignment = Alignment.Center
+                contentAlignment = Alignment.Center,
             ) {
                 badgeContent()
             }
@@ -389,11 +392,11 @@ private fun OneUiActionPillCard(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge.copy(
                     fontSize = 17.sp,
-                    fontWeight = FontWeight.Normal
+                    fontWeight = FontWeight.Normal,
                 ),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -407,27 +410,27 @@ private fun OneUiContactSheetItem(
     showStarBadge: Boolean = false,
     showSublineAndCall: Boolean = false,
     onClick: () -> Unit,
-    onQuickCall: () -> Unit = onClick
+    onQuickCall: () -> Unit = onClick,
 ) {
     val cornerRadius = 26.dp
     val shape = when {
         totalCount == 1 -> RoundedCornerShape(cornerRadius)
         index == 0 -> RoundedCornerShape(topStart = cornerRadius, topEnd = cornerRadius)
-        index == totalCount - 1 -> RoundedCornerShape(bottomStart = cornerRadius, bottomEnd = cornerRadius)
+        index == (totalCount - 1) -> RoundedCornerShape(bottomStart = cornerRadius, bottomEnd = cornerRadius)
         else -> RectangleShape
     }
 
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = shape,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             if (index > 0) {
                 HorizontalDivider(
                     thickness = 0.5.dp,
                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                    modifier = Modifier.padding(horizontal = 18.dp)
+                    modifier = Modifier.padding(horizontal = 18.dp),
                 )
             }
             Row(
@@ -435,12 +438,12 @@ private fun OneUiContactSheetItem(
                     .fillMaxWidth()
                     .clickable(onClick = onClick)
                     .padding(horizontal = 18.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 ContactPhotoAvatar(
                     name = contact.name,
                     photoUri = contact.photoThumbnailUri ?: contact.photoUri,
-                    size = 38.dp
+                    size = 38.dp,
                 )
 
                 Spacer(modifier = Modifier.width(16.dp))
@@ -450,11 +453,11 @@ private fun OneUiContactSheetItem(
                         text = contact.name,
                         style = MaterialTheme.typography.bodyLarge.copy(
                             fontSize = 17.sp,
-                            fontWeight = FontWeight.Normal
+                            fontWeight = FontWeight.Normal,
                         ),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
                     )
                     if (showSublineAndCall) {
                         Spacer(modifier = Modifier.height(2.dp))
@@ -463,7 +466,7 @@ private fun OneUiContactSheetItem(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -473,7 +476,7 @@ private fun OneUiContactSheetItem(
                         imageVector = Icons.Default.Star,
                         contentDescription = null,
                         tint = OneUiFavoritesAmber,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(16.dp),
                     )
                 } else if (showSublineAndCall) {
                     IconButton(onClick = onQuickCall) {
@@ -481,7 +484,7 @@ private fun OneUiContactSheetItem(
                             imageVector = Icons.Default.Call,
                             contentDescription = "Call ${contact.name}",
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
@@ -502,20 +505,20 @@ internal fun extractInitials(name: String): String {
     if (!first.isLetter()) return "#"
     if (words.size == 1) return first.toString()
     val last = words.last().firstOrNull()?.uppercaseChar()
-    return if (last != null && last.isLetter()) "$first$last" else first.toString()
+    return if ((last != null) && last.isLetter()) "$first$last" else first.toString()
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ContactsEmptyState(
     title: String,
-    subtitle: String
+    subtitle: String,
 ) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 48.dp, bottom = 96.dp),
-        contentAlignment = Alignment.Center
+        contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(
@@ -523,26 +526,26 @@ private fun ContactsEmptyState(
                     .size(68.dp)
                     .clip(MaterialShapes.Cookie9Sided.toShape())
                     .background(MaterialTheme.colorScheme.surfaceContainerLow),
-                contentAlignment = Alignment.Center
+                contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Default.Contacts,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier.size(28.dp),
                 )
             }
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMediumEmphasized,
-                modifier = Modifier.padding(top = 14.dp)
+                modifier = Modifier.padding(top = 14.dp),
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 4.dp, start = 24.dp, end = 24.dp)
+                modifier = Modifier.padding(top = 4.dp, start = 24.dp, end = 24.dp),
             )
         }
     }

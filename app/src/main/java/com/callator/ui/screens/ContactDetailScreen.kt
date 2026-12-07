@@ -50,7 +50,6 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarOutline
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -82,6 +81,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
+import androidx.core.net.toUri
 import com.callator.data.CallDirection
 import com.callator.data.ContactDetailsData
 import com.callator.data.ContactItem
@@ -105,10 +105,9 @@ private data class ContactHistoryEntry(
     val type: Int,
     val timestampMillis: Long,
     val durationSeconds: Long,
-    val savedRecord: SavedCallRecord?
+    val savedRecord: SavedCallRecord?,
 )
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ContactDetailScreen(
     contact: ContactItem,
@@ -119,13 +118,13 @@ fun ContactDetailScreen(
     onBack: () -> Unit,
     onCallNumber: (String) -> Unit,
     onDeleteSavedRecord: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val relatedEntries = remember(allContactEntries, contact) {
-        allContactEntries.filter {
-            (contact.contactId > 0L && it.contactId == contact.contactId) ||
-                it.name.equals(contact.name, ignoreCase = true)
+        allContactEntries.filter { (_, name, _, _, _, contactId) ->
+            ((contact.contactId > 0L) && (contactId == contact.contactId)) ||
+                name.equals(contact.name, ignoreCase = true)
         }.ifEmpty { listOf(contact) }
     }
     val details = remember(contact, relatedEntries, contactsRepository) {
@@ -138,26 +137,27 @@ fun ContactDetailScreen(
     val primaryEmail = details.emails.firstOrNull()?.value
 
     val contactDigits = remember(details.phones) {
-        details.phones.mapNotNull { entry ->
-            entry.value.filter { it.isDigit() }.takeIf { it.isNotEmpty() }
+        details.phones.mapNotNull { (value) ->
+            value.filter { it.isDigit() }.takeIf { it.isNotEmpty() }
         }
     }
     val matchingHistory = remember(contactDigits, recentCalls, savedRecords) {
         buildContactHistory(
             contactDigits = contactDigits,
             recentCalls = recentCalls,
-            savedRecords = savedRecords
+            savedRecords = savedRecords,
         )
     }
 
-    var showHistorySheet by remember { mutableStateOf(false) }
-    var showPhotoPreview by remember { mutableStateOf(false) }
+    var showHistorySheet by remember { mutableStateOf(value = false) }
+    var showPhotoPreview by remember { mutableStateOf(value = false) }
     var selectedSavedRecord by remember { mutableStateOf<SavedCallRecord?>(null) }
-    var showMoreMenu by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(value = false) }
 
     val heroPhotoUri = remember(contact, relatedEntries) {
-        relatedEntries.firstNotNullOfOrNull { it.photoUri ?: it.photoThumbnailUri }
-            ?: contact.photoUri
+        relatedEntries.firstNotNullOfOrNull { (_, _, _, _, _, _, _, photoUri, photoThumbnailUri) ->
+            photoUri ?: photoThumbnailUri
+        } ?: contact.photoUri
             ?: contact.photoThumbnailUri
     }
     val heroPhotoBitmap = rememberContactPhotoBitmap(photoUri = heroPhotoUri, maxDimPx = 1024)
@@ -167,16 +167,16 @@ fun ContactDetailScreen(
         contactsRepository.getContactLookupUri(contact)
     }
 
-    if (showPhotoPreview && heroPhotoBitmap != null) {
+    if (showPhotoPreview && (heroPhotoBitmap != null)) {
         Dialog(
             onDismissRequest = { showPhotoPreview = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
+            properties = DialogProperties(usePlatformDefaultWidth = false),
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.94f))
-                    .clickable { showPhotoPreview = false }
+                    .clickable { showPhotoPreview = false },
             ) {
                 Image(
                     bitmap = heroPhotoBitmap,
@@ -184,18 +184,18 @@ fun ContactDetailScreen(
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(24.dp)
+                        .padding(24.dp),
                 )
                 IconButton(
                     onClick = { showPhotoPreview = false },
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(16.dp)
+                        .padding(16.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,
                         contentDescription = "Close photo",
-                        tint = Color.White
+                        tint = Color.White,
                     )
                 }
             }
@@ -210,7 +210,7 @@ fun ContactDetailScreen(
                 selectedSavedRecord = null
                 onCallNumber(number)
             },
-            onDelete = onDeleteSavedRecord
+            onDelete = onDeleteSavedRecord,
         )
     }
 
@@ -223,31 +223,30 @@ fun ContactDetailScreen(
                 showHistorySheet = false
                 selectedSavedRecord = rec
             },
-            onCallNumber = { number ->
-                showHistorySheet = false
-                onCallNumber(number)
-            }
-        )
+        ) { number ->
+            showHistorySheet = false
+            onCallNumber(number)
+        }
     }
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 126.dp)
+            contentPadding = PaddingValues(bottom = 126.dp),
         ) {
             item(key = "top_back_bar") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 4.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = onBack) {
                         Icon(
                             imageVector = Icons.Default.ChevronLeft,
                             contentDescription = "Back",
                             tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(30.dp)
+                            modifier = Modifier.size(30.dp),
                         )
                     }
                 }
@@ -276,8 +275,7 @@ fun ContactDetailScreen(
                             copyToClipboard(context, primaryPhone.value)
                         }
                     },
-                    onCopyPrimary = { copyToClipboard(context, primaryPhone.value) }
-                )
+                ) { copyToClipboard(context, primaryPhone.value) }
             }
 
             val hasSecondaryDetails = secondaryPhones.isNotEmpty() ||
@@ -298,15 +296,14 @@ fun ContactDetailScreen(
                     onMessageNumber = { number -> launchSmsIntent(context, number) },
                     onEmail = { email -> launchEmailIntent(context, email) },
                     onOpenAddress = { address -> launchMapIntent(context, address) },
-                    onCopyValue = { value -> copyToClipboard(context, value) }
-                )
+                ) { value -> copyToClipboard(context, value) }
             }
 
             item(key = "history_pill") {
                 Spacer(modifier = Modifier.height(22.dp))
                 Box(
                     modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center
+                    contentAlignment = Alignment.Center,
                 ) {
                     Surface(
                         onClick = { showHistorySheet = true },
@@ -314,17 +311,17 @@ fun ContactDetailScreen(
                         shape = RoundedCornerShape(50),
                         modifier = Modifier
                             .widthIn(min = 176.dp)
-                            .height(46.dp)
+                            .height(46.dp),
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 32.dp)
+                            modifier = Modifier.padding(horizontal = 32.dp),
                         ) {
                             Text(
                                 text = "History",
                                 style = MaterialTheme.typography.titleSmallEmphasized,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
                         }
                     }
@@ -338,7 +335,7 @@ fun ContactDetailScreen(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .zIndex(1f),
-            contentAlignment = Alignment.BottomCenter
+            contentAlignment = Alignment.BottomCenter,
         ) {
             Box(
                 modifier = Modifier
@@ -349,10 +346,10 @@ fun ContactDetailScreen(
                             colors = listOf(
                                 Color.Transparent,
                                 Color(0xCC0B0B0D),
-                                Color(0xFF0B0B0D)
-                            )
-                        )
-                    )
+                                Color(0xFF0B0B0D),
+                            ),
+                        ),
+                    ),
             )
 
             OneUiContactBottomBar(
@@ -379,13 +376,12 @@ fun ContactDetailScreen(
                 },
                 modifier = Modifier
                     .navigationBarsPadding()
-                    .padding(bottom = 14.dp)
+                    .padding(bottom = 14.dp),
             )
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun OneUiContactHeroCard(
     name: String,
@@ -399,14 +395,14 @@ private fun OneUiContactHeroCard(
     onCallPrimary: () -> Unit,
     onMessagePrimary: () -> Unit,
     onSecondaryAction: () -> Unit,
-    onCopyPrimary: () -> Unit
+    onCopyPrimary: () -> Unit,
 ) {
     val cardBg = MaterialTheme.colorScheme.surfaceContainerLow
 
     Surface(
         color = cardBg,
         shape = RoundedCornerShape(26.dp),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             if (photoBitmap != null) {
@@ -414,13 +410,13 @@ private fun OneUiContactHeroCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(236.dp)
-                        .clickable(onClick = onPhotoClick)
+                        .clickable(onClick = onPhotoClick),
                 ) {
                     Image(
                         bitmap = photoBitmap,
                         contentDescription = name,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier.fillMaxSize(),
                     )
                     Box(
                         modifier = Modifier
@@ -432,10 +428,10 @@ private fun OneUiContactHeroCard(
                                     colors = listOf(
                                         Color.Transparent,
                                         cardBg.copy(alpha = 0.72f),
-                                        cardBg
-                                    )
-                                )
-                            )
+                                        cardBg,
+                                    ),
+                                ),
+                            ),
                     )
                 }
             }
@@ -447,12 +443,12 @@ private fun OneUiContactHeroCard(
                         start = 22.dp,
                         end = 22.dp,
                         top = if (photoBitmap != null) 4.dp else 20.dp,
-                        bottom = 20.dp
-                    )
+                        bottom = 20.dp,
+                    ),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -460,11 +456,11 @@ private fun OneUiContactHeroCard(
                             style = MaterialTheme.typography.headlineMediumEmphasized.copy(
                                 fontSize = 26.sp,
                                 lineHeight = 32.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
                             ),
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 3,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
                         )
                         if (!organization.isNullOrBlank()) {
                             Spacer(modifier = Modifier.height(4.dp))
@@ -473,7 +469,7 @@ private fun OneUiContactHeroCard(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         Spacer(modifier = Modifier.height(10.dp))
@@ -483,32 +479,32 @@ private fun OneUiContactHeroCard(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable(onClick = onCopyPrimary)
-                                .padding(vertical = 2.dp)
+                                .padding(vertical = 2.dp),
                         ) {
                             Text(
                                 text = "${primaryPhone.typeLabel} ${primaryPhone.value}",
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Medium,
-                                    fontFeatureSettings = "tnum"
+                                    fontFeatureSettings = "tnum",
                                 ),
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
+                                modifier = Modifier.weight(1f, fill = false),
                             )
                             Box(
                                 modifier = Modifier
                                     .size(20.dp)
                                     .clip(CircleShape)
                                     .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                                contentAlignment = Alignment.Center
+                                contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.ChevronRight,
                                     contentDescription = "Copy number",
                                     tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(14.dp),
                                 )
                             }
                         }
@@ -522,13 +518,13 @@ private fun OneUiContactHeroCard(
                                 .size(58.dp)
                                 .clip(CircleShape)
                                 .background(avatarColor),
-                            contentAlignment = Alignment.Center
+                            contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = initials,
                                 fontSize = if (initials.length > 1) 20.sp else 23.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = Color.White
+                                color = Color.White,
                             )
                         }
                     }
@@ -539,25 +535,25 @@ private fun OneUiContactHeroCard(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     OneUiQuickCircleAction(
                         icon = Icons.Default.Call,
                         contentDescription = "Call ${primaryPhone.value}",
                         iconTint = MaterialTheme.colorScheme.primary,
-                        onClick = onCallPrimary
+                        onClick = onCallPrimary,
                     )
                     OneUiQuickCircleAction(
                         icon = Icons.Default.ChatBubble,
                         contentDescription = "Message ${primaryPhone.value}",
                         iconTint = OneUiMessageBlue,
-                        onClick = onMessagePrimary
+                        onClick = onMessagePrimary,
                     )
                     OneUiQuickCircleAction(
                         icon = if (hasEmail) Icons.Default.Email else Icons.Default.ContentCopy,
                         contentDescription = if (hasEmail) "Email contact" else "Copy phone number",
                         iconTint = Color(0xFFE5E7EB),
-                        onClick = onSecondaryAction
+                        onClick = onSecondaryAction,
                     )
                 }
             }
@@ -570,20 +566,20 @@ private fun OneUiQuickCircleAction(
     icon: ImageVector,
     contentDescription: String,
     iconTint: Color,
-    onClick: () -> Unit
+    onClick: () -> Unit,
 ) {
     Surface(
         onClick = onClick,
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.size(44.dp)
+        modifier = Modifier.size(44.dp),
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = iconTint,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(20.dp),
             )
         }
     }
@@ -599,7 +595,7 @@ private fun OneUiContactDetailsCard(
     onMessageNumber: (String) -> Unit,
     onEmail: (String) -> Unit,
     onOpenAddress: (String) -> Unit,
-    onCopyValue: (String) -> Unit
+    onCopyValue: (String) -> Unit,
 ) {
     val rows = mutableListOf<@Composable () -> Unit>()
 
@@ -617,7 +613,7 @@ private fun OneUiContactDetailsCard(
                                 imageVector = Icons.Default.Call,
                                 contentDescription = "Call ${primaryPhone.value}",
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                         IconButton(onClick = { onMessageNumber(primaryPhone.value) }) {
@@ -625,92 +621,92 @@ private fun OneUiContactDetailsCard(
                                 imageVector = Icons.Default.ChatBubble,
                                 contentDescription = "Message ${primaryPhone.value}",
                                 tint = OneUiMessageBlue,
-                                modifier = Modifier.size(19.dp)
+                                modifier = Modifier.size(19.dp),
                             )
                         }
                     }
-                }
+                },
             )
         }
     }
 
-    secondaryPhones.forEach { phone ->
+    secondaryPhones.forEach { (value, typeLabel) ->
         rows += {
             OneUiDetailRow(
-                label = phone.typeLabel,
-                value = phone.value,
+                label = typeLabel,
+                value = value,
                 numericValue = true,
-                onClick = { onCopyValue(phone.value) },
+                onClick = { onCopyValue(value) },
                 trailingContent = {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        IconButton(onClick = { onCallNumber(phone.value) }) {
+                        IconButton(onClick = { onCallNumber(value) }) {
                             Icon(
                                 imageVector = Icons.Default.Call,
-                                contentDescription = "Call ${phone.value}",
+                                contentDescription = "Call $value",
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(20.dp),
                             )
                         }
-                        IconButton(onClick = { onMessageNumber(phone.value) }) {
+                        IconButton(onClick = { onMessageNumber(value) }) {
                             Icon(
                                 imageVector = Icons.Default.ChatBubble,
-                                contentDescription = "Message ${phone.value}",
+                                contentDescription = "Message $value",
                                 tint = OneUiMessageBlue,
-                                modifier = Modifier.size(19.dp)
+                                modifier = Modifier.size(19.dp),
                             )
                         }
                     }
-                }
+                },
             )
         }
     }
 
-    details.emails.forEach { email ->
+    details.emails.forEach { (value, typeLabel) ->
         rows += {
             OneUiDetailRow(
-                label = email.typeLabel,
-                value = email.value,
-                onClick = { onEmail(email.value) },
+                label = typeLabel,
+                value = value,
+                onClick = { onEmail(value) },
                 trailingContent = {
-                    IconButton(onClick = { onEmail(email.value) }) {
+                    IconButton(onClick = { onEmail(value) }) {
                         Icon(
                             imageVector = Icons.Default.Email,
-                            contentDescription = "Email ${email.value}",
+                            contentDescription = "Email $value",
                             tint = Color(0xFFE5E7EB),
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(20.dp),
                         )
                     }
-                }
+                },
             )
         }
     }
 
-    details.addresses.forEach { address ->
+    details.addresses.forEach { (value, typeLabel) ->
         rows += {
             OneUiDetailRow(
-                label = address.typeLabel,
-                value = address.value,
-                onClick = { onOpenAddress(address.value) },
+                label = typeLabel,
+                value = value,
+                onClick = { onOpenAddress(value) },
                 trailingContent = {
-                    IconButton(onClick = { onOpenAddress(address.value) }) {
+                    IconButton(onClick = { onOpenAddress(value) }) {
                         Icon(
                             imageVector = Icons.Default.LocationOn,
                             contentDescription = "Open address in maps",
                             tint = Color(0xFFE5E7EB),
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(20.dp),
                         )
                     }
-                }
+                },
             )
         }
     }
 
-    details.events.forEach { event ->
+    details.events.forEach { (value, typeLabel) ->
         rows += {
             OneUiDetailRow(
-                label = event.typeLabel,
-                value = event.value,
-                onClick = { onCopyValue(event.value) },
+                label = typeLabel,
+                value = value,
+                onClick = { onCopyValue(value) },
                 trailingContent = {
                     Icon(
                         imageVector = Icons.Default.CalendarToday,
@@ -718,9 +714,9 @@ private fun OneUiContactDetailsCard(
                         tint = Color(0xFFE5E7EB),
                         modifier = Modifier
                             .padding(end = 12.dp)
-                            .size(18.dp)
+                            .size(18.dp),
                     )
-                }
+                },
             )
         }
     }
@@ -731,7 +727,7 @@ private fun OneUiContactDetailsCard(
             OneUiDetailRow(
                 label = "Groups",
                 value = groupText,
-                onClick = { onCopyValue(groupText) }
+                onClick = { onCopyValue(groupText) },
             )
         }
     }
@@ -742,7 +738,7 @@ private fun OneUiContactDetailsCard(
             OneUiDetailRow(
                 label = "Notes",
                 value = noteText,
-                onClick = { onCopyValue(noteText) }
+                onClick = { onCopyValue(noteText) },
             )
         }
     }
@@ -750,7 +746,7 @@ private fun OneUiContactDetailsCard(
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(26.dp),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             rows.forEachIndexed { index, rowContent ->
@@ -758,7 +754,7 @@ private fun OneUiContactDetailsCard(
                     HorizontalDivider(
                         thickness = 0.5.dp,
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                        modifier = Modifier.padding(horizontal = 20.dp)
+                        modifier = Modifier.padding(horizontal = 20.dp),
                     )
                 }
                 rowContent()
@@ -773,20 +769,20 @@ private fun OneUiDetailRow(
     value: String,
     numericValue: Boolean = false,
     onClick: () -> Unit,
-    trailingContent: (@Composable () -> Unit)? = null
+    trailingContent: (@Composable () -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .padding(start = 20.dp, end = 8.dp, top = 14.dp, bottom = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(modifier = Modifier.height(3.dp))
             Text(
@@ -794,9 +790,9 @@ private fun OneUiDetailRow(
                 style = MaterialTheme.typography.bodyLarge.copy(
                     fontSize = 16.sp,
                     lineHeight = 22.sp,
-                    fontFeatureSettings = if (numericValue) "tnum" else "normal"
+                    fontFeatureSettings = if (numericValue) "tnum" else "normal",
                 ),
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
             )
         }
         if (trailingContent != null) {
@@ -817,61 +813,61 @@ private fun OneUiContactBottomBar(
     onMoreClick: () -> Unit,
     onCopyNumber: () -> Unit,
     onOpenInContacts: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     Surface(
         shape = RoundedCornerShape(50),
         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
         border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.10f)),
         shadowElevation = 12.dp,
-        modifier = modifier
+        modifier = modifier,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             OneUiBottomActionButton(
                 icon = if (isStarred) Icons.Default.Star else Icons.Default.StarOutline,
                 label = "Favorites",
                 iconTint = if (isStarred) OneUiFavoriteAmber else MaterialTheme.colorScheme.onSurface,
-                onClick = onFavoritesClick
+                onClick = onFavoritesClick,
             )
             OneUiBottomActionButton(
                 icon = Icons.Default.Edit,
                 label = "Edit",
-                onClick = onEditClick
+                onClick = onEditClick,
             )
             OneUiBottomActionButton(
                 icon = Icons.Default.Share,
                 label = "Share",
-                onClick = onShareClick
+                onClick = onShareClick,
             )
             Box {
                 OneUiBottomActionButton(
                     icon = Icons.Default.MoreVert,
                     label = "More",
-                    onClick = onMoreClick
+                    onClick = onMoreClick,
                 )
                 OneUiPopupMenu(
                     expanded = showMoreMenu,
                     onDismissRequest = onDismissMore,
                     minWidth = 212.dp,
                     maxWidth = 248.dp,
-                    offset = DpOffset(0.dp, (-6).dp)
+                    offset = DpOffset(0.dp, (-6).dp),
                 ) {
                     OneUiPopupMenuItem(
                         title = "Copy number",
                         icon = Icons.Default.ContentCopy,
                         iconTint = Color(0xFF60BBE8),
-                        onClick = onCopyNumber
+                        onClick = onCopyNumber,
                     )
                     OneUiPopupMenuDivider()
                     OneUiPopupMenuItem(
                         title = "Open in Contacts",
                         icon = Icons.AutoMirrored.Filled.OpenInNew,
                         iconTint = MaterialTheme.colorScheme.primary,
-                        onClick = onOpenInContacts
+                        onClick = onOpenInContacts,
                     )
                 }
             }
@@ -884,7 +880,7 @@ private fun OneUiBottomActionButton(
     icon: ImageVector,
     label: String,
     iconTint: Color = MaterialTheme.colorScheme.onSurface,
-    onClick: () -> Unit
+    onClick: () -> Unit,
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -892,32 +888,32 @@ private fun OneUiBottomActionButton(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .padding(horizontal = 16.dp, vertical = 6.dp),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
             tint = iconTint,
-            modifier = Modifier.size(20.dp)
+            modifier = Modifier.size(20.dp),
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = label,
             fontSize = 11.sp,
             color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1
+            maxLines = 1,
         )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ContactHistoryBottomSheet(
     contactName: String,
     entries: List<ContactHistoryEntry>,
     onDismiss: () -> Unit,
     onSelectSavedRecord: (SavedCallRecord) -> Unit,
-    onCallNumber: (String) -> Unit
+    onCallNumber: (String) -> Unit,
 ) {
     @Suppress("DEPRECATION")
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -925,18 +921,18 @@ private fun ContactHistoryBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp)
+                .padding(bottom = 28.dp),
         ) {
             Text(
                 text = "History · $contactName",
                 style = MaterialTheme.typography.titleMediumEmphasized,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.height(14.dp))
 
@@ -945,93 +941,93 @@ private fun ContactHistoryBottomSheet(
                     text = "No recent calls or transcripts for this contact yet.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 20.dp)
+                    modifier = Modifier.padding(vertical = 20.dp),
                 )
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(bottom = 8.dp)
+                    contentPadding = PaddingValues(bottom = 8.dp),
                 ) {
-                    itemsIndexed(entries) { index, item ->
+                    itemsIndexed(entries) { index, (number, type, timestampMillis, durationSeconds, savedRecord) ->
                         val shape = when {
                             entries.size == 1 -> RoundedCornerShape(20.dp)
                             index == 0 -> RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
                             index == entries.lastIndex -> RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp)
                             else -> RectangleShape
                         }
-                        val icon = when (item.type) {
+                        val icon = when (type) {
                             CallLog.Calls.OUTGOING_TYPE -> Icons.AutoMirrored.Filled.CallMade
                             CallLog.Calls.MISSED_TYPE -> Icons.AutoMirrored.Filled.CallMissed
                             else -> Icons.AutoMirrored.Filled.CallReceived
                         }
-                        val tint = when (item.type) {
+                        val tint = when (type) {
                             CallLog.Calls.OUTGOING_TYPE -> MaterialTheme.colorScheme.primary
                             CallLog.Calls.MISSED_TYPE -> MaterialTheme.colorScheme.error
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         }
-                        val dateText = remember(item.timestampMillis) {
+                        val dateText = remember(timestampMillis) {
                             DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
-                                .format(Date(item.timestampMillis))
+                                .format(Date(timestampMillis))
                         }
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             shape = shape,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column {
                                 if (index > 0) {
                                     HorizontalDivider(
                                         thickness = 0.5.dp,
                                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                                        modifier = Modifier.padding(horizontal = 16.dp)
+                                        modifier = Modifier.padding(horizontal = 16.dp),
                                     )
                                 }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable {
-                                            if (item.savedRecord != null) {
-                                                onSelectSavedRecord(item.savedRecord)
+                                            if (savedRecord != null) {
+                                                onSelectSavedRecord(savedRecord)
                                             } else {
-                                                onCallNumber(item.number)
+                                                onCallNumber(number)
                                             }
                                         }
                                         .padding(horizontal = 16.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Icon(
                                         imageVector = icon,
                                         contentDescription = null,
                                         tint = tint,
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(16.dp),
                                     )
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = dateText,
                                             style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurface
+                                            color = MaterialTheme.colorScheme.onSurface,
                                         )
                                         Text(
                                             text = buildString {
-                                                append(item.number)
-                                                if (item.durationSeconds > 0L) {
-                                                    append(" · ${item.durationSeconds}s")
+                                                append(number)
+                                                if (durationSeconds > 0L) {
+                                                    append(" · ${durationSeconds}s")
                                                 }
-                                                if (item.savedRecord?.hasTranscript == true) {
+                                                if (savedRecord?.hasTranscript == true) {
                                                     append(" · Transcript")
                                                 }
                                             },
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
-                                    IconButton(onClick = { onCallNumber(item.number) }) {
+                                    IconButton(onClick = { onCallNumber(number) }) {
                                         Icon(
                                             imageVector = Icons.Default.Call,
-                                            contentDescription = "Call ${item.number}",
+                                            contentDescription = "Call $number",
                                             tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
+                                            modifier = Modifier.size(18.dp),
                                         )
                                     }
                                 }
@@ -1047,14 +1043,13 @@ private fun ContactHistoryBottomSheet(
 private fun buildContactHistory(
     contactDigits: List<String>,
     recentCalls: List<RecentCallItem>,
-    savedRecords: List<SavedCallRecord>
+    savedRecords: List<SavedCallRecord>,
 ): List<ContactHistoryEntry> {
     if (contactDigits.isEmpty()) return emptyList()
 
     fun matchesContact(rawNumber: String): Boolean {
         val digits = rawNumber.filter { it.isDigit() }
-        if (digits.isEmpty()) return false
-        return contactDigits.any { target ->
+        return digits.isNotEmpty() && contactDigits.any { target ->
             val minLen = minOf(digits.length, target.length)
             if (minLen >= 6) {
                 digits.endsWith(target) || target.endsWith(digits)
@@ -1066,24 +1061,27 @@ private fun buildContactHistory(
 
     val matchedRecordIds = HashSet<String>()
     val systemItems = recentCalls
-        .filter { matchesContact(it.number) }
-        .map { call ->
-            val match = savedRecords.firstOrNull { rec ->
-                matchesContact(rec.phoneNumber) &&
-                    kotlin.math.abs(rec.startedAtMillis - call.timestampMillis) <= 120_000L
+        .asSequence()
+        .filter { (number) -> matchesContact(number) }
+        .map { (number, _, type, timestampMillis, durationSeconds) ->
+            val match = savedRecords.firstOrNull { (_, phoneNumber, _, _, startedAtMillis) ->
+                matchesContact(phoneNumber) &&
+                    (kotlin.math.abs(startedAtMillis - timestampMillis) <= 120_000L)
             }
-            if (match != null) matchedRecordIds.add(match.id)
+            match?.let { (id) -> matchedRecordIds.add(id) }
             ContactHistoryEntry(
-                number = call.number,
-                type = call.type,
-                timestampMillis = call.timestampMillis,
-                durationSeconds = call.durationSeconds,
-                savedRecord = match
+                number = number,
+                type = type,
+                timestampMillis = timestampMillis,
+                durationSeconds = durationSeconds,
+                savedRecord = match,
             )
         }
+        .toList()
 
     val unmatchedSaved = savedRecords
-        .filter { matchesContact(it.phoneNumber) && !matchedRecordIds.contains(it.id) }
+        .asSequence()
+        .filter { (id, phoneNumber) -> matchesContact(phoneNumber) && !matchedRecordIds.contains(id) }
         .map { rec ->
             ContactHistoryEntry(
                 number = rec.phoneNumber,
@@ -1094,21 +1092,23 @@ private fun buildContactHistory(
                 },
                 timestampMillis = rec.startedAtMillis,
                 durationSeconds = rec.durationSeconds,
-                savedRecord = rec
+                savedRecord = rec,
             )
         }
+        .toList()
 
-    return (systemItems + unmatchedSaved).sortedByDescending { it.timestampMillis }
+    return (systemItems + unmatchedSaved).sortedByDescending { (_, _, timestampMillis) -> timestampMillis }
 }
 
 private fun copyToClipboard(context: Context, value: String) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    @Suppress("UsePropertyAccessSyntax")
     clipboard?.setPrimaryClip(ClipData.newPlainText("Contact detail", value))
     Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
 }
 
 private fun launchSmsIntent(context: Context, phoneNumber: String) {
-    val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(phoneNumber)}"))
+    val intent = Intent(Intent.ACTION_SENDTO, "smsto:${Uri.encode(phoneNumber)}".toUri())
     runCatching { context.startActivity(intent) }
         .onFailure {
             Toast.makeText(context, "No messaging app available", Toast.LENGTH_SHORT).show()
@@ -1116,7 +1116,7 @@ private fun launchSmsIntent(context: Context, phoneNumber: String) {
 }
 
 private fun launchEmailIntent(context: Context, email: String) {
-    val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:${Uri.encode(email)}"))
+    val intent = Intent(Intent.ACTION_SENDTO, Uri.fromParts("mailto", email, null))
     runCatching { context.startActivity(intent) }
         .onFailure {
             Toast.makeText(context, "No email app available", Toast.LENGTH_SHORT).show()
@@ -1124,7 +1124,7 @@ private fun launchEmailIntent(context: Context, email: String) {
 }
 
 private fun launchMapIntent(context: Context, address: String) {
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode(address)}"))
+    val intent = Intent(Intent.ACTION_VIEW, "geo:0,0?q=${Uri.encode(address)}".toUri())
     runCatching { context.startActivity(intent) }
         .onFailure {
             copyToClipboard(context, address)
@@ -1150,7 +1150,7 @@ private fun editSystemContact(
     context: Context,
     lookupUri: Uri?,
     name: String,
-    fallbackPhone: String
+    fallbackPhone: String,
 ) {
     val intent = if (lookupUri != null) {
         Intent(Intent.ACTION_EDIT, lookupUri).apply {
@@ -1173,12 +1173,12 @@ private fun editSystemContact(
 private fun shareContactText(
     context: Context,
     name: String,
-    details: ContactDetailsData
+    details: ContactDetailsData,
 ) {
     val summary = buildString {
         appendLine(name)
-        details.phones.forEach { appendLine("${it.typeLabel}: ${it.value}") }
-        details.emails.forEach { appendLine("${it.typeLabel}: ${it.value}") }
+        details.phones.forEach { (value, typeLabel) -> appendLine("$typeLabel: $value") }
+        details.emails.forEach { (value, typeLabel) -> appendLine("$typeLabel: $value") }
     }.trim()
     val shareIntent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"

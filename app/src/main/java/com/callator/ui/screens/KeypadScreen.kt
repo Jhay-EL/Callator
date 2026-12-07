@@ -1,13 +1,11 @@
 package com.callator.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -52,28 +50,27 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun KeypadScreen(
     number: String,
     onNumberChange: (String) -> Unit,
     onPlaceCall: () -> Unit,
     onAddContact: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     val haptic = LocalHapticFeedback.current
     val rows = listOf(
         listOf("1" to "", "2" to "ABC", "3" to "DEF"),
         listOf("4" to "GHI", "5" to "JKL", "6" to "MNO"),
         listOf("7" to "PQRS", "8" to "TUV", "9" to "WXYZ"),
-        listOf("*" to "", "0" to "+", "#" to "")
+        listOf("*" to "", "0" to "+", "#" to ""),
     )
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .padding(bottom = 112.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(modifier = Modifier.weight(1f))
 
@@ -82,20 +79,20 @@ fun KeypadScreen(
                 .fillMaxWidth()
                 .height(72.dp)
                 .padding(horizontal = 20.dp),
-            contentAlignment = Alignment.Center
+            contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = number,
                 style = MaterialTheme.typography.displaySmallEmphasized.copy(
                     fontSize = 36.sp,
                     fontWeight = FontWeight.Normal,
-                    letterSpacing = 0.5.sp
+                    letterSpacing = 0.5.sp,
                 ),
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
             )
         }
 
@@ -103,12 +100,12 @@ fun KeypadScreen(
 
         Column(
             verticalArrangement = Arrangement.spacedBy(10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             rows.forEach { row ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly
+                    horizontalArrangement = Arrangement.SpaceEvenly,
                 ) {
                     row.forEach { (digit, letters) ->
                         OneUiDialKey(
@@ -124,7 +121,7 @@ fun KeypadScreen(
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     onNumberChange("$number+")
                                 }
-                            } else null
+                            } else null,
                         )
                     }
                 }
@@ -136,31 +133,31 @@ fun KeypadScreen(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
                     modifier = Modifier.size(width = 88.dp, height = 68.dp),
-                    contentAlignment = Alignment.Center
+                    contentAlignment = Alignment.Center,
                 ) {
                     androidx.compose.animation.AnimatedVisibility(
                         visible = number.isNotBlank(),
                         enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) +
                             scaleIn(MaterialTheme.motionScheme.fastSpatialSpec()),
                         exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) +
-                            scaleOut(MaterialTheme.motionScheme.fastSpatialSpec())
+                            scaleOut(MaterialTheme.motionScheme.fastSpatialSpec()),
                     ) {
                         IconButton(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onAddContact(number)
                             },
-                            modifier = Modifier.size(56.dp)
+                            modifier = Modifier.size(56.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Default.PersonAdd,
                                 contentDescription = "Add to contacts",
                                 tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.size(24.dp),
                             )
                         }
                     }
@@ -171,7 +168,7 @@ fun KeypadScreen(
                 val callCorner by animateDpAsState(
                     targetValue = if (callPressed) 22.dp else 32.dp,
                     animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-                    label = "call_button_radius"
+                    label = "call_button_radius",
                 )
 
                 Button(
@@ -183,28 +180,28 @@ fun KeypadScreen(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                         disabledContainerColor = MaterialTheme.colorScheme.primary,
-                        disabledContentColor = MaterialTheme.colorScheme.onPrimary
+                        disabledContentColor = MaterialTheme.colorScheme.onPrimary,
                     ),
                     contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.size(64.dp)
+                    modifier = Modifier.size(64.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Default.Call,
                         contentDescription = "Call",
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(28.dp),
                     )
                 }
 
                 Box(
                     modifier = Modifier.size(width = 88.dp, height = 68.dp),
-                    contentAlignment = Alignment.Center
+                    contentAlignment = Alignment.Center,
                 ) {
                     androidx.compose.animation.AnimatedVisibility(
                         visible = number.isNotBlank(),
                         enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) +
                             scaleIn(MaterialTheme.motionScheme.fastSpatialSpec()),
                         exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) +
-                            scaleOut(MaterialTheme.motionScheme.fastSpatialSpec())
+                            scaleOut(MaterialTheme.motionScheme.fastSpatialSpec()),
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
@@ -219,14 +216,14 @@ fun KeypadScreen(
                                     onLongClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         onNumberChange("")
-                                    }
-                                )
+                                    },
+                                ),
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.Backspace,
                                 contentDescription = "Backspace",
                                 tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(22.dp),
                             )
                         }
                     }
@@ -238,14 +235,13 @@ fun KeypadScreen(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun OneUiDialKey(
     digit: String,
     letters: String,
     showVoicemailIcon: Boolean,
     onClick: () -> Unit,
-    onLongClick: (() -> Unit)? = null
+    onLongClick: (() -> Unit)? = null,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
@@ -255,7 +251,7 @@ private fun OneUiDialKey(
         } else {
             Color.Transparent
         },
-        label = "oneui_dial_key_bg"
+        label = "oneui_dial_key_bg",
     )
 
     Box(
@@ -268,19 +264,19 @@ private fun OneUiDialKey(
                 interactionSource = interactionSource,
                 indication = ripple(bounded = true, color = Color.White.copy(alpha = 0.2f)),
                 onClick = onClick,
-                onLongClick = onLongClick
-            )
+                onLongClick = onLongClick,
+            ),
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+            verticalArrangement = Arrangement.Center,
         ) {
             Text(
                 text = digit,
                 fontSize = 33.sp,
                 fontWeight = FontWeight.Normal,
                 lineHeight = 36.sp,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
             )
             when {
                 showVoicemailIcon -> {
@@ -288,7 +284,7 @@ private fun OneUiDialKey(
                         imageVector = Icons.Default.Voicemail,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(13.dp)
+                        modifier = Modifier.size(13.dp),
                     )
                 }
 
@@ -298,7 +294,7 @@ private fun OneUiDialKey(
                         fontSize = if (letters == "+") 13.sp else 10.sp,
                         fontWeight = FontWeight.Medium,
                         letterSpacing = 1.2.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
 

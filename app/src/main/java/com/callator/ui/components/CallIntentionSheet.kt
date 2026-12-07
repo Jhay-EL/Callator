@@ -23,7 +23,6 @@ import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -48,7 +47,7 @@ import androidx.compose.ui.unit.dp
 import com.callator.data.CallIntentionPreset
 import com.callator.network.ReplyPromptSupport
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CallIntentionSheet(
     presets: List<CallIntentionPreset>,
@@ -57,12 +56,12 @@ fun CallIntentionSheet(
     onSelectPreset: (CallIntentionPreset) -> Unit,
     onApplyCustom: (text: String, saveAsPreset: Boolean) -> Unit,
     onClearIntention: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
 ) {
     @Suppress("DEPRECATION")
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var draftText by remember(activeIntention) { mutableStateOf(activeIntention) }
-    var saveAsPreset by remember { mutableStateOf(false) }
+    var saveAsPreset by remember { mutableStateOf(value = false) }
 
     val trimmedDraft = draftText.trim()
     val matchesExistingPreset = remember(trimmedDraft, presets) {
@@ -81,32 +80,32 @@ fun CallIntentionSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp)
+                .padding(bottom = 24.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Default.Flag,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(20.dp),
                     )
                     Text(
                         text = "Call Intention",
-                        style = MaterialTheme.typography.titleLargeEmphasized
+                        style = MaterialTheme.typography.titleLargeEmphasized,
                     )
                 }
 
@@ -115,7 +114,7 @@ fun CallIntentionSheet(
                         onClick = {
                             onClearIntention()
                             onDismiss()
-                        }
+                        },
                     ) {
                         Text("Clear")
                     }
@@ -127,7 +126,7 @@ fun CallIntentionSheet(
             Text(
                 text = "Describe your goal for this call to prepare your opening sentence immediately.",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -153,9 +152,9 @@ fun CallIntentionSheet(
                 shape = MaterialTheme.shapes.large,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 ),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
             )
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -163,37 +162,37 @@ fun CallIntentionSheet(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 if (trimmedDraft.isNotEmpty() && !matchesExistingPreset) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .weight(1f)
-                            .clickable { saveAsPreset = !saveAsPreset }
+                            .clickable { saveAsPreset = !saveAsPreset },
                     ) {
                         Checkbox(
                             checked = saveAsPreset,
-                            onCheckedChange = { saveAsPreset = it }
+                            onCheckedChange = { saveAsPreset = it },
                         )
                         Text(
                             text = "Save as preset",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
                     }
                 } else {
                     Text(
                         text = "${draftText.length}/${ReplyPromptSupport.MAX_INTENTION_CHARS}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
 
                 Button(
                     onClick = { submitCustom() },
                     enabled = trimmedDraft.isNotEmpty(),
-                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                 ) {
                     Text("Use Intention")
                 }
@@ -205,7 +204,7 @@ fun CallIntentionSheet(
                     text = "Saved Intentions",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary
+                    color = MaterialTheme.colorScheme.primary,
                 )
                 Spacer(modifier = Modifier.height(8.dp))
 
@@ -213,10 +212,16 @@ fun CallIntentionSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 260.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(presets, key = { it.id }) { preset ->
-                        val isSelected = preset.id == activeIntentionId ||
+                    items(presets, key = CallIntentionPreset::id) { (id, title, intentionText, updatedAtMillis) ->
+                        val preset = CallIntentionPreset(
+                            id = id,
+                            title = title,
+                            intentionText = intentionText,
+                            updatedAtMillis = updatedAtMillis,
+                        )
+                        val isSelected = (id == activeIntentionId) ||
                             (activeIntention.isNotBlank() &&
                                 activeIntention.equals(preset.effectivePrompt, ignoreCase = true))
 
@@ -231,17 +236,17 @@ fun CallIntentionSheet(
                             } else {
                                 MaterialTheme.colorScheme.surfaceContainerHigh
                             },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 14.dp, vertical = 11.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = preset.title,
+                                        text = title,
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = if (isSelected) {
@@ -250,10 +255,10 @@ fun CallIntentionSheet(
                                             MaterialTheme.colorScheme.onSurface
                                         },
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = TextOverflow.Ellipsis,
                                     )
-                                    val detail = preset.intentionText.trim()
-                                    if (detail.isNotEmpty() && !detail.equals(preset.title.trim(), ignoreCase = true)) {
+                                    val detail = intentionText.trim()
+                                    if (detail.isNotEmpty() && !detail.equals(title.trim(), ignoreCase = true)) {
                                         Spacer(modifier = Modifier.height(2.dp))
                                         Text(
                                             text = detail,
@@ -264,7 +269,7 @@ fun CallIntentionSheet(
                                                 MaterialTheme.colorScheme.onSurfaceVariant
                                             },
                                             maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                 }
@@ -274,7 +279,7 @@ fun CallIntentionSheet(
                                         imageVector = Icons.Default.Check,
                                         contentDescription = "Selected",
                                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(18.dp),
                                     )
                                 }
                             }

@@ -46,7 +46,7 @@ fun OneUiPopupMenu(
     minWidth: Dp = 216.dp,
     maxWidth: Dp = 264.dp,
     offset: DpOffset = DpOffset(0.dp, 6.dp),
-    content: @Composable ColumnScope.() -> Unit
+    content: @Composable ColumnScope.() -> Unit,
 ) {
     DropdownMenu(
         expanded = expanded,
@@ -58,15 +58,15 @@ fun OneUiPopupMenu(
         shadowElevation = 14.dp,
         border = BorderStroke(
             width = 0.8.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
         ),
-        modifier = modifier.widthIn(min = minWidth, max = maxWidth)
+        modifier = modifier.widthIn(min = minWidth, max = maxWidth),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 6.dp, vertical = 4.dp),
-            content = content
+            content = content,
         )
     }
 }
@@ -83,7 +83,7 @@ fun OneUiPopupMenuItem(
     subtitle: String? = null,
     icon: ImageVector? = null,
     iconTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    selected: Boolean = false
+    selected: Boolean = false,
 ) {
     val rowShape = RoundedCornerShape(18.dp)
     val rowBackground = if (selected) {
@@ -100,9 +100,9 @@ fun OneUiPopupMenuItem(
             .clickable(onClick = onClick)
             .padding(
                 horizontal = 12.dp,
-                vertical = if (subtitle != null) 10.dp else 11.dp
+                vertical = if (subtitle != null) 10.dp else 11.dp,
             ),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
             Box(
@@ -110,13 +110,13 @@ fun OneUiPopupMenuItem(
                     .size(34.dp)
                     .clip(RoundedCornerShape(11.dp))
                     .background(iconTint.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
+                contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
                     tint = iconTint,
-                    modifier = Modifier.size(19.dp)
+                    modifier = Modifier.size(19.dp),
                 )
             }
             Spacer(modifier = Modifier.width(12.dp))
@@ -127,7 +127,7 @@ fun OneUiPopupMenuItem(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge.copy(
                     fontSize = 15.5.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 ),
                 color = if (selected) {
                     MaterialTheme.colorScheme.primary
@@ -135,15 +135,15 @@ fun OneUiPopupMenuItem(
                     MaterialTheme.colorScheme.onSurface
                 },
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
             )
-            if (subtitle != null) {
+            subtitle?.let { safeSubtitle ->
                 Text(
-                    text = subtitle,
+                    text = safeSubtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -154,7 +154,7 @@ fun OneUiPopupMenuItem(
                 imageVector = Icons.Default.Check,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(18.dp),
             )
         }
     }
@@ -168,6 +168,6 @@ fun OneUiPopupMenuDivider(modifier: Modifier = Modifier) {
     HorizontalDivider(
         thickness = 0.5.dp,
         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-        modifier = modifier.padding(horizontal = 14.dp, vertical = 2.dp)
+        modifier = modifier.padding(horizontal = 14.dp, vertical = 2.dp),
     )
 }

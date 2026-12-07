@@ -58,6 +58,7 @@ import kotlinx.coroutines.delay
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
+import kotlin.time.Duration.Companion.milliseconds
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,7 +66,7 @@ fun CallRecordDetailSheet(
     record: SavedCallRecord,
     onDismiss: () -> Unit,
     onCallBack: (String) -> Unit,
-    onDelete: (String) -> Unit
+    onDelete: (String) -> Unit,
 ) {
     val context = LocalContext.current
     @Suppress("DEPRECATION")
@@ -74,29 +75,29 @@ fun CallRecordDetailSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp)
+                .padding(bottom = 28.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = record.callerName?.takeIf { it.isNotBlank() } ?: record.phoneNumber,
-                        style = MaterialTheme.typography.headlineSmallEmphasized
+                        style = MaterialTheme.typography.headlineSmallEmphasized,
                     )
                     val dateText = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
                         .format(Date(record.startedAtMillis))
                     Text(
                         text = "${record.direction.name.lowercase().replaceFirstChar { it.uppercase() }} • $dateText • ${formatSeconds(record.durationSeconds)}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
 
@@ -104,14 +105,16 @@ fun CallRecordDetailSheet(
                     Icon(Icons.Default.Call, contentDescription = "Call back")
                 }
                 Spacer(modifier = Modifier.width(6.dp))
-                IconButton(onClick = {
-                    onDelete(record.id)
-                    onDismiss()
-                }) {
+                IconButton(
+                    onClick = {
+                        onDelete(record.id)
+                        onDismiss()
+                    },
+                ) {
                     Icon(
                         imageVector = Icons.Default.Delete,
                         contentDescription = "Delete record",
-                        tint = MaterialTheme.colorScheme.error
+                        tint = MaterialTheme.colorScheme.error,
                     )
                 }
             }
@@ -121,36 +124,33 @@ fun CallRecordDetailSheet(
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
                     shape = MaterialTheme.shapes.large,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Default.Flag,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(16.dp),
                         )
                         Text(
                             text = "Intention: ${record.intention}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
                     }
                 }
             }
 
-            if (record.hasRecording && record.recordingPath != null) {
+            if (record.hasRecording && (record.recordingPath != null)) {
                 Spacer(modifier = Modifier.height(16.dp))
-                RecordingPlayerCard(
-                    recordingPath = record.recordingPath,
-                    onShare = {
-                        shareRecordingFile(context, File(record.recordingPath))
-                    }
-                )
+                RecordingPlayerCard(recordingPath = record.recordingPath) {
+                    shareRecordingFile(context, File(record.recordingPath))
+                }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -158,33 +158,34 @@ fun CallRecordDetailSheet(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = "Call Transcript",
-                    style = MaterialTheme.typography.titleMediumEmphasized
+                    style = MaterialTheme.typography.titleMediumEmphasized,
                 )
                 if (record.hasTranscript) {
                     FilledTonalButton(
                         onClick = {
-                            val fullText = record.captions.joinToString("\n") { cap ->
+                            val fullText = record.captions.joinToString("\n") { (translatedEnglish, originalSpeech) ->
                                 when {
-                                    cap.originalSpeech.isNotBlank() && cap.translatedEnglish.isNotBlank() ->
-                                        "${cap.originalSpeech}\n→ ${cap.translatedEnglish}"
-                                    cap.originalSpeech.isNotBlank() -> cap.originalSpeech
-                                    else -> cap.translatedEnglish
+                                    originalSpeech.isNotBlank() && translatedEnglish.isNotBlank() ->
+                                        "$originalSpeech\n→ $translatedEnglish"
+                                    originalSpeech.isNotBlank() -> originalSpeech
+                                    else -> translatedEnglish
                                 }
                             }
                             val clipboard = context.getSystemService(ClipboardManager::class.java)
+                            @Suppress("UsePropertyAccessSyntax")
                             clipboard?.setPrimaryClip(ClipData.newPlainText("Callator Transcript", fullText))
                             Toast.makeText(context, "Transcript copied", Toast.LENGTH_SHORT).show()
                         },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Default.ContentCopy,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(16.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Copy")
@@ -198,13 +199,13 @@ fun CallRecordDetailSheet(
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     shape = MaterialTheme.shapes.large,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
                         text = "No translated transcript was saved for this call.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp)
+                        modifier = Modifier.padding(16.dp),
                     )
                 }
             } else {
@@ -212,29 +213,29 @@ fun CallRecordDetailSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 340.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(record.captions) { caption ->
+                    items(record.captions) { (translatedEnglish, originalSpeech) ->
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             shape = MaterialTheme.shapes.large,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
-                                if (caption.originalSpeech.isNotBlank()) {
+                                if (originalSpeech.isNotBlank()) {
                                     Text(
-                                        text = caption.originalSpeech,
+                                        text = originalSpeech,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                if (caption.translatedEnglish.isNotBlank()) {
-                                    if (caption.originalSpeech.isNotBlank()) {
+                                if (translatedEnglish.isNotBlank()) {
+                                    if (originalSpeech.isNotBlank()) {
                                         Spacer(modifier = Modifier.height(4.dp))
                                     }
                                     Text(
-                                        text = caption.translatedEnglish,
-                                        style = MaterialTheme.typography.bodyLarge
+                                        text = translatedEnglish,
+                                        style = MaterialTheme.typography.bodyLarge,
                                     )
                                 }
                             }
@@ -249,9 +250,9 @@ fun CallRecordDetailSheet(
 @Composable
 private fun RecordingPlayerCard(
     recordingPath: String,
-    onShare: () -> Unit
+    onShare: () -> Unit,
 ) {
-    var isPlaying by remember { mutableStateOf(false) }
+    var isPlaying by remember { mutableStateOf(value = false) }
     var positionMs by remember { mutableIntStateOf(0) }
     var durationMs by remember { mutableIntStateOf(0) }
     var playerError by remember { mutableStateOf<String?>(null) }
@@ -285,19 +286,19 @@ private fun RecordingPlayerCard(
     LaunchedEffect(isPlaying) {
         while (isPlaying) {
             positionMs = runCatching { mediaPlayer.currentPosition }.getOrDefault(positionMs)
-            delay(150)
+            delay(150.milliseconds)
         }
     }
 
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = MaterialTheme.shapes.extraLarge,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 FilledTonalIconButton(
                     enabled = playerError == null,
@@ -311,11 +312,11 @@ private fun RecordingPlayerCard(
                                 isPlaying = true
                             }
                         }
-                    }
+                    },
                 ) {
                     Icon(
                         imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause" else "Play"
+                        contentDescription = if (isPlaying) "Pause" else "Play",
                     )
                 }
 
@@ -324,7 +325,7 @@ private fun RecordingPlayerCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Full Call Recording",
-                        style = MaterialTheme.typography.titleSmallEmphasized
+                        style = MaterialTheme.typography.titleSmallEmphasized,
                     )
                     Text(
                         text = playerError ?: "${formatMillis(positionMs)} / ${formatMillis(durationMs)}",
@@ -333,7 +334,7 @@ private fun RecordingPlayerCard(
                             MaterialTheme.colorScheme.error
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
-                        }
+                        },
                     )
                 }
 
@@ -352,7 +353,7 @@ private fun RecordingPlayerCard(
                 if (isPlaying) {
                     LinearWavyProgressIndicator(
                         progress = { progress },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
                 Slider(
@@ -362,7 +363,7 @@ private fun RecordingPlayerCard(
                         val target = (frac * durationMs).toInt()
                         positionMs = target
                         runCatching { mediaPlayer.seekTo(target) }
-                    }
+                    },
                 )
             }
         }
@@ -374,7 +375,7 @@ private fun shareRecordingFile(context: Context, file: File) {
     val uri = FileProvider.getUriForFile(
         context,
         "${context.packageName}.fileprovider",
-        file
+        file,
     )
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "audio/wav"

@@ -76,25 +76,25 @@ import com.callator.network.OnDeviceLocalStatus
 
 enum class SettingsPage(
     val title: String,
-    val subtitle: String? = null
+    val subtitle: String? = null,
 ) {
     Root(title = "Settings"),
     Translation(
         title = "Live Translation",
-        subtitle = "On-device engine & call context"
+        subtitle = "On-device engine & call context",
     ),
     Ringtone(
         title = "Call Ringtone",
-        subtitle = "Incoming call sound & vibration"
+        subtitle = "Incoming call sound & vibration",
     ),
     AiSuggestions(
         title = "AI Reply Suggestions",
-        subtitle = "Tone, language, engine & on-device model"
+        subtitle = "Tone, language, engine & on-device model",
     ),
     AudioSource(
         title = "Audio Capture",
-        subtitle = "Shizuku call audio source"
-    )
+        subtitle = "Shizuku call audio source",
+    ),
 }
 
 @Composable
@@ -123,7 +123,7 @@ fun SettingsScreen(
     onSelectAiSuggestionTone: (AiSuggestionTone) -> Unit,
     onSelectAiSuggestionEngine: (AiSuggestionEngine) -> Unit,
     onPrepareOnDeviceAi: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     AnimatedContent(
         targetState = currentPage,
@@ -139,7 +139,7 @@ fun SettingsScreen(
             }
         },
         label = "settings_subpage_transition",
-        modifier = modifier.fillMaxSize()
+        modifier = modifier.fillMaxSize(),
     ) { page ->
         when (page) {
             SettingsPage.Root -> SettingsRootPage(
@@ -149,7 +149,7 @@ fun SettingsScreen(
                 onNavigate = onNavigate,
                 onToggleAutoStart = onToggleAutoStart,
                 onToggleShowOriginal = onToggleShowOriginal,
-                onToggleAutoRecord = onToggleAutoRecord
+                onToggleAutoRecord = onToggleAutoRecord,
             )
 
             SettingsPage.Translation -> TranslationSubPage(
@@ -158,7 +158,7 @@ fun SettingsScreen(
                 onSelectTranslationEngine = onSelectTranslationEngine,
                 onToggleUseAiNotesForTranslation = onToggleUseAiNotesForTranslation,
                 onToggleLocalTtsPlayback = onToggleLocalTtsPlayback,
-                onPrepareOnDeviceLocalTranslation = onPrepareOnDeviceLocalTranslation
+                onPrepareOnDeviceLocalTranslation = onPrepareOnDeviceLocalTranslation,
             )
 
             SettingsPage.Ringtone -> RingtoneSubPage(
@@ -168,7 +168,7 @@ fun SettingsScreen(
                 onPickCustomRingtone = onPickCustomRingtone,
                 onTogglePreview = onToggleRingtonePreview,
                 onStopPreview = onStopRingtonePreview,
-                onToggleVibrateOnRing = onToggleVibrateOnRing
+                onToggleVibrateOnRing = onToggleVibrateOnRing,
             )
 
             SettingsPage.AiSuggestions -> AiSuggestionsSubPage(
@@ -178,12 +178,12 @@ fun SettingsScreen(
                 onSelectAiSuggestionLanguage = onSelectAiSuggestionLanguage,
                 onSelectAiSuggestionTone = onSelectAiSuggestionTone,
                 onSelectAiSuggestionEngine = onSelectAiSuggestionEngine,
-                onPrepareOnDeviceAi = onPrepareOnDeviceAi
+                onPrepareOnDeviceAi = onPrepareOnDeviceAi,
             )
 
             SettingsPage.AudioSource -> AudioSourceSubPage(
                 selectedSource = settings.audioSourceOption,
-                onSelectAudioSource = onSelectAudioSource
+                onSelectAudioSource = onSelectAudioSource,
             )
         }
     }
@@ -197,7 +197,7 @@ private fun SettingsRootPage(
     onNavigate: (SettingsPage) -> Unit,
     onToggleAutoStart: (Boolean) -> Unit,
     onToggleShowOriginal: (Boolean) -> Unit,
-    onToggleAutoRecord: (Boolean) -> Unit
+    onToggleAutoRecord: (Boolean) -> Unit,
 ) {
     val translationSummary = if (onDeviceLocalStatus is OnDeviceLocalStatus.Downloading) {
         "${settings.translationEngine.shortLabel} · Downloading models..."
@@ -223,7 +223,7 @@ private fun SettingsRootPage(
                 RingtoneMode.CUSTOM ->
                     settings.customRingtoneTitle.ifBlank { "Custom Ringtone" }
                 RingtoneMode.SILENT -> "Silent"
-            }
+            },
         )
         if (settings.vibrateOnRing) {
             append(" · Vibrate")
@@ -233,7 +233,7 @@ private fun SettingsRootPage(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 6.dp, bottom = 36.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         item {
             OneUiSettingsGroup("Calls & Translation") {
@@ -242,16 +242,14 @@ private fun SettingsRootPage(
                     iconTint = MaterialTheme.colorScheme.primary,
                     title = "Live Translation Engine",
                     subtitle = translationSummary,
-                    onClick = { onNavigate(SettingsPage.Translation) }
-                )
+                ) { onNavigate(SettingsPage.Translation) }
                 OneUiSettingsDivider()
                 SettingsNavRow(
                     icon = Icons.Default.NotificationsActive,
                     iconTint = Color(0xFF60BBE8),
                     title = "Call Ringtone",
                     subtitle = ringtoneSummary,
-                    onClick = { onNavigate(SettingsPage.Ringtone) }
-                )
+                ) { onNavigate(SettingsPage.Ringtone) }
                 OneUiSettingsDivider()
                 SettingsSwitchRow(
                     icon = Icons.Default.AutoAwesome,
@@ -259,7 +257,7 @@ private fun SettingsRootPage(
                     title = "Auto-translate active calls",
                     subtitle = "Start live translation automatically on answer",
                     checked = settings.autoStartTranslation,
-                    onCheckedChange = onToggleAutoStart
+                    onCheckedChange = onToggleAutoStart,
                 )
                 OneUiSettingsDivider()
                 SettingsSwitchRow(
@@ -268,7 +266,7 @@ private fun SettingsRootPage(
                     title = "Show original caller speech",
                     subtitle = "Display live caller transcript alongside English",
                     checked = settings.showOriginalSpeech,
-                    onCheckedChange = onToggleShowOriginal
+                    onCheckedChange = onToggleShowOriginal,
                 )
                 OneUiSettingsDivider()
                 SettingsSwitchRow(
@@ -277,7 +275,7 @@ private fun SettingsRootPage(
                     title = "Auto-record full calls",
                     subtitle = "Save call audio as WAV automatically",
                     checked = settings.autoRecordCalls,
-                    onCheckedChange = onToggleAutoRecord
+                    onCheckedChange = onToggleAutoRecord,
                 )
             }
         }
@@ -289,16 +287,14 @@ private fun SettingsRootPage(
                     iconTint = Color(0xFFA794F2),
                     title = "AI Reply Suggestions",
                     subtitle = aiSummary,
-                    onClick = { onNavigate(SettingsPage.AiSuggestions) }
-                )
+                ) { onNavigate(SettingsPage.AiSuggestions) }
                 OneUiSettingsDivider()
                 SettingsNavRow(
                     icon = Icons.Default.GraphicEq,
                     iconTint = MaterialTheme.colorScheme.primary,
                     title = "Audio Capture",
                     subtitle = audioSummary,
-                    onClick = { onNavigate(SettingsPage.AudioSource) }
-                )
+                ) { onNavigate(SettingsPage.AudioSource) }
             }
         }
     }
@@ -311,14 +307,14 @@ private fun TranslationSubPage(
     onSelectTranslationEngine: (LiveTranslationEngine) -> Unit,
     onToggleUseAiNotesForTranslation: (Boolean) -> Unit,
     onToggleLocalTtsPlayback: (Boolean) -> Unit,
-    onPrepareOnDeviceLocalTranslation: () -> Unit
+    onPrepareOnDeviceLocalTranslation: () -> Unit,
 ) {
     val engines = LiveTranslationEngine.entries
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 6.dp, bottom = 36.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         item {
             OneUiSettingsGroup("On-Device Translation Engine") {
@@ -329,8 +325,7 @@ private fun TranslationSubPage(
                         subtitle = engine.description,
                         selected = settings.translationEngine == engine,
                         enabled = true,
-                        onClick = { onSelectTranslationEngine(engine) }
-                    )
+                    ) { onSelectTranslationEngine(engine) }
                 }
             }
         }
@@ -343,7 +338,7 @@ private fun TranslationSubPage(
                     title = "Spoken English Output (Offline TTS)",
                     subtitle = "Optional audio playback of translated caller speech (also toggleable mid-call).",
                     checked = settings.localTtsPlaybackEnabled,
-                    onCheckedChange = onToggleLocalTtsPlayback
+                    onCheckedChange = onToggleLocalTtsPlayback,
                 )
             }
         }
@@ -361,8 +356,8 @@ private fun TranslationSubPage(
                             "Always enabled automatically when Nano Context Translation is selected."
                     },
                     checked = settings.useAiNotesForTranslation ||
-                        settings.translationEngine == LiveTranslationEngine.ON_DEVICE_CONTEXT_NANO,
-                    onCheckedChange = onToggleUseAiNotesForTranslation
+                        (settings.translationEngine == LiveTranslationEngine.ON_DEVICE_CONTEXT_NANO),
+                    onCheckedChange = onToggleUseAiNotesForTranslation,
                 )
             }
         }
@@ -372,7 +367,7 @@ private fun TranslationSubPage(
                 SettingsSectionHeader("Offline Speech & Translation")
                 OnDeviceLocalTranslationStatusCard(
                     status = onDeviceLocalStatus,
-                    onAction = onPrepareOnDeviceLocalTranslation
+                    onAction = onPrepareOnDeviceLocalTranslation,
                 )
             }
         }
@@ -382,19 +377,20 @@ private fun TranslationSubPage(
 @Composable
 private fun OnDeviceLocalTranslationStatusCard(
     status: OnDeviceLocalStatus,
-    onAction: () -> Unit
+    onAction: () -> Unit,
 ) {
     val actionLabel = when (status) {
         is OnDeviceLocalStatus.Downloadable -> "Download"
         is OnDeviceLocalStatus.Ready,
         is OnDeviceLocalStatus.Unavailable,
         is OnDeviceLocalStatus.Downloading,
-        is OnDeviceLocalStatus.Error -> "Refresh"
+        is OnDeviceLocalStatus.Error,
+        -> "Refresh"
         OnDeviceLocalStatus.Checking -> null
     }
     val progressFraction = if (status is OnDeviceLocalStatus.Downloading) {
         val total = status.totalBytes
-        if (total != null && total > 0L) {
+        if ((total != null) && (total > 0L)) {
             (status.downloadedBytes.toFloat() / total.toFloat()).coerceIn(0f, 1f)
         } else {
             null
@@ -406,12 +402,12 @@ private fun OnDeviceLocalTranslationStatusCard(
         title = "Offline Speech & Translation",
         statusText = formatOnDeviceLocalStatus(status),
         isReady = status is OnDeviceLocalStatus.Ready,
-        isError = status is OnDeviceLocalStatus.Error || status is OnDeviceLocalStatus.Unavailable,
+        isError = (status is OnDeviceLocalStatus.Error) || (status is OnDeviceLocalStatus.Unavailable),
         actionLabel = actionLabel,
         isDownloadAction = status is OnDeviceLocalStatus.Downloadable,
         isDownloading = status is OnDeviceLocalStatus.Downloading,
         progressFraction = progressFraction,
-        onAction = onAction
+        onAction = onAction,
     )
 }
 
@@ -421,7 +417,7 @@ private fun formatOnDeviceLocalStatus(status: OnDeviceLocalStatus): String = whe
     is OnDeviceLocalStatus.Downloadable -> status.summary
     is OnDeviceLocalStatus.Downloading -> {
         val total = status.totalBytes
-        if (total != null && total > 0L) {
+        if ((total != null) && (total > 0L)) {
             val dlMb = status.downloadedBytes / (1024f * 1024f)
             val totalMb = total / (1024f * 1024f)
             "%s (%.1f / %.1f MB)".format(status.summary, dlMb, totalMb)
@@ -441,7 +437,7 @@ private fun RingtoneSubPage(
     onPickCustomRingtone: () -> Unit,
     onTogglePreview: () -> Unit,
     onStopPreview: () -> Unit,
-    onToggleVibrateOnRing: (Boolean) -> Unit
+    onToggleVibrateOnRing: (Boolean) -> Unit,
 ) {
     DisposableEffect(Unit) {
         onDispose { onStopPreview() }
@@ -453,14 +449,14 @@ private fun RingtoneSubPage(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 6.dp, bottom = 36.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         item {
             OneUiSettingsGroup("Ringtone Sound") {
                 modes.forEachIndexed { index, mode ->
                     if (index > 0) OneUiSettingsDivider()
                     val subtitle = if (
-                        mode == RingtoneMode.CUSTOM &&
+                        (mode == RingtoneMode.CUSTOM) &&
                         settings.customRingtoneTitle.isNotBlank()
                     ) {
                         "Selected: ${settings.customRingtoneTitle}"
@@ -472,15 +468,14 @@ private fun RingtoneSubPage(
                         subtitle = subtitle,
                         selected = settings.ringtoneMode == mode,
                         enabled = true,
-                        onClick = {
-                            onStopPreview()
-                            if (mode == RingtoneMode.CUSTOM && settings.customRingtoneUri.isBlank()) {
-                                onPickCustomRingtone()
-                            } else {
-                                onSelectRingtoneMode(mode)
-                            }
+                    ) {
+                        onStopPreview()
+                        if ((mode == RingtoneMode.CUSTOM) && settings.customRingtoneUri.isBlank()) {
+                            onPickCustomRingtone()
+                        } else {
+                            onSelectRingtoneMode(mode)
                         }
-                    )
+                    }
                 }
             }
         }
@@ -489,14 +484,14 @@ private fun RingtoneSubPage(
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 shape = RoundedCornerShape(26.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(16.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     FilledTonalButton(
                         onClick = {
@@ -505,14 +500,14 @@ private fun RingtoneSubPage(
                         },
                         colors = ButtonDefaults.filledTonalButtonColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurface
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                         ),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
                     ) {
                         Icon(
                             imageVector = Icons.Default.MusicNote,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Pick Ringtone")
@@ -525,14 +520,14 @@ private fun RingtoneSubPage(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                             contentColor = MaterialTheme.colorScheme.onSurface,
                             disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.45f),
-                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                         ),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
                     ) {
                         Icon(
                             imageVector = if (isPreviewPlaying) Icons.Default.Stop else Icons.Default.PlayArrow,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(if (isPreviewPlaying) "Stop" else "Preview")
@@ -549,7 +544,7 @@ private fun RingtoneSubPage(
                     title = "Vibrate on incoming call",
                     subtitle = "Vibrate along with ringtone when ringer is not silent",
                     checked = settings.vibrateOnRing,
-                    onCheckedChange = onToggleVibrateOnRing
+                    onCheckedChange = onToggleVibrateOnRing,
                 )
             }
         }
@@ -564,7 +559,7 @@ private fun AiSuggestionsSubPage(
     onSelectAiSuggestionLanguage: (AiSuggestionLanguage) -> Unit,
     onSelectAiSuggestionTone: (AiSuggestionTone) -> Unit,
     onSelectAiSuggestionEngine: (AiSuggestionEngine) -> Unit,
-    onPrepareOnDeviceAi: () -> Unit
+    onPrepareOnDeviceAi: () -> Unit,
 ) {
     val bannerColor by animateColorAsState(
         targetValue = if (settings.aiSuggestionsEnabled) {
@@ -572,13 +567,13 @@ private fun AiSuggestionsSubPage(
         } else {
             MaterialTheme.colorScheme.surfaceContainerLow
         },
-        label = "ai_suggestions_banner_color"
+        label = "ai_suggestions_banner_color",
     )
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 6.dp, bottom = 36.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         item {
             Surface(
@@ -586,33 +581,33 @@ private fun AiSuggestionsSubPage(
                 shape = RoundedCornerShape(26.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onToggleAiSuggestions(!settings.aiSuggestionsEnabled) }
+                    .clickable { onToggleAiSuggestions(!settings.aiSuggestionsEnabled) },
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 18.dp, vertical = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Use AI reply suggestions",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = "Draft live reply ideas from your AI Notes during calls",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     Switch(
                         checked = settings.aiSuggestionsEnabled,
                         onCheckedChange = onToggleAiSuggestions,
-                        colors = oneUiSwitchColors()
+                        colors = oneUiSwitchColors(),
                     )
                 }
             }
@@ -628,8 +623,7 @@ private fun AiSuggestionsSubPage(
                         subtitle = tone.description,
                         selected = settings.aiSuggestionTone == tone,
                         enabled = settings.aiSuggestionsEnabled,
-                        onClick = { onSelectAiSuggestionTone(tone) }
-                    )
+                    ) { onSelectAiSuggestionTone(tone) }
                 }
             }
         }
@@ -644,8 +638,7 @@ private fun AiSuggestionsSubPage(
                         subtitle = language.description,
                         selected = settings.aiSuggestionLanguage == language,
                         enabled = settings.aiSuggestionsEnabled,
-                        onClick = { onSelectAiSuggestionLanguage(language) }
-                    )
+                    ) { onSelectAiSuggestionLanguage(language) }
                 }
             }
         }
@@ -660,8 +653,7 @@ private fun AiSuggestionsSubPage(
                         subtitle = engine.description,
                         selected = settings.aiSuggestionEngine == engine,
                         enabled = settings.aiSuggestionsEnabled,
-                        onClick = { onSelectAiSuggestionEngine(engine) }
-                    )
+                    ) { onSelectAiSuggestionEngine(engine) }
                 }
             }
         }
@@ -671,7 +663,7 @@ private fun AiSuggestionsSubPage(
                 SettingsSectionHeader("On-Device Model")
                 OnDeviceAiStatusCard(
                     onDeviceStatus = onDeviceStatus,
-                    onPrepareOnDeviceAi = onPrepareOnDeviceAi
+                    onPrepareOnDeviceAi = onPrepareOnDeviceAi,
                 )
             }
         }
@@ -681,19 +673,20 @@ private fun AiSuggestionsSubPage(
 @Composable
 private fun OnDeviceAiStatusCard(
     onDeviceStatus: OnDeviceAiStatus,
-    onPrepareOnDeviceAi: () -> Unit
+    onPrepareOnDeviceAi: () -> Unit,
 ) {
     val actionLabel = when (onDeviceStatus) {
         OnDeviceAiStatus.Downloadable -> "Download"
         OnDeviceAiStatus.Available,
         OnDeviceAiStatus.Unavailable,
         is OnDeviceAiStatus.Downloading,
-        is OnDeviceAiStatus.Error -> "Refresh"
+        is OnDeviceAiStatus.Error,
+        -> "Refresh"
         OnDeviceAiStatus.Checking -> null
     }
     val progressFraction = if (onDeviceStatus is OnDeviceAiStatus.Downloading) {
         val total = onDeviceStatus.totalBytes
-        if (total != null && total > 0L) {
+        if ((total != null) && (total > 0L)) {
             (onDeviceStatus.downloadedBytes.toFloat() / total.toFloat()).coerceIn(0f, 1f)
         } else {
             null
@@ -710,7 +703,7 @@ private fun OnDeviceAiStatusCard(
         isDownloadAction = onDeviceStatus is OnDeviceAiStatus.Downloadable,
         isDownloading = onDeviceStatus is OnDeviceAiStatus.Downloading,
         progressFraction = progressFraction,
-        onAction = onPrepareOnDeviceAi
+        onAction = onPrepareOnDeviceAi,
     )
 }
 
@@ -724,28 +717,28 @@ private fun OnDeviceModelStatusCard(
     isDownloadAction: Boolean,
     isDownloading: Boolean,
     progressFraction: Float?,
-    onAction: () -> Unit
+    onAction: () -> Unit,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(26.dp),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 18.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
                 ) {
                     Icon(
                         imageVector = Icons.Default.Memory,
@@ -755,14 +748,14 @@ private fun OnDeviceModelStatusCard(
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(22.dp),
                     )
                     Column {
                         Text(
                             text = title,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
@@ -772,7 +765,7 @@ private fun OnDeviceModelStatusCard(
                                 MaterialTheme.colorScheme.error
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
-                            }
+                            },
                         )
                     }
                 }
@@ -783,9 +776,9 @@ private fun OnDeviceModelStatusCard(
                         onClick = onAction,
                         colors = ButtonDefaults.filledTonalButtonColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurface
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                         ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     ) {
                         Icon(
                             imageVector = if (isDownloadAction) {
@@ -794,7 +787,7 @@ private fun OnDeviceModelStatusCard(
                                 Icons.Default.Refresh
                             },
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(16.dp),
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(actionLabel, style = MaterialTheme.typography.labelMedium)
@@ -808,13 +801,13 @@ private fun OnDeviceModelStatusCard(
                         progress = { progressFraction },
                         color = MaterialTheme.colorScheme.primary,
                         trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 } else {
                     LinearProgressIndicator(
                         color = MaterialTheme.colorScheme.primary,
                         trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
@@ -830,9 +823,9 @@ private fun formatOnDeviceStatus(status: OnDeviceAiStatus): String = when (statu
         val downloadedMb = status.downloadedBytes / (1024f * 1024f)
         val total = status.totalBytes
         when {
-            status.downloadedBytes == 0L && status.waitingForDeviceConstraints ->
+            (status.downloadedBytes == 0L) && status.waitingForDeviceConstraints ->
                 "Queued in AICore (needs unmetered Wi-Fi, no VPN, or charger)."
-            total != null && total > 0L -> {
+            (total != null) && (total > 0L) -> {
                 val totalMb = total / (1024f * 1024f)
                 "Downloading (%.1f / %.1f MB)...".format(downloadedMb, totalMb)
             }
@@ -846,14 +839,14 @@ private fun formatOnDeviceStatus(status: OnDeviceAiStatus): String = when (statu
 @Composable
 private fun AudioSourceSubPage(
     selectedSource: CallAudioSourceOption,
-    onSelectAudioSource: (CallAudioSourceOption) -> Unit
+    onSelectAudioSource: (CallAudioSourceOption) -> Unit,
 ) {
     val options = CallAudioSourceOption.entries
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 6.dp, bottom = 36.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         item {
             OneUiSettingsGroup("Shizuku Capture Source") {
@@ -864,8 +857,7 @@ private fun AudioSourceSubPage(
                         subtitle = option.description,
                         selected = selectedSource == option,
                         enabled = true,
-                        onClick = { onSelectAudioSource(option) }
-                    )
+                    ) { onSelectAudioSource(option) }
                 }
             }
         }
@@ -874,23 +866,23 @@ private fun AudioSourceSubPage(
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 shape = RoundedCornerShape(26.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
                         imageVector = Icons.Default.Info,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(20.dp),
                     )
                     Text(
                         text = "Callator uses Shizuku to read the remote caller's audio stream without capturing your own microphone. Switch to VOICE_CALL only if live translations stay silent on your device.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -901,18 +893,18 @@ private fun AudioSourceSubPage(
 @Composable
 private fun OneUiSettingsGroup(
     title: String,
-    content: @Composable ColumnScope.() -> Unit
+    content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         SettingsSectionHeader(title)
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             shape = RoundedCornerShape(26.dp),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                content = content
+                content = content,
             )
         }
     }
@@ -923,7 +915,7 @@ private fun OneUiSettingsDivider() {
     HorizontalDivider(
         thickness = 0.5.dp,
         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-        modifier = Modifier.padding(horizontal = 18.dp)
+        modifier = Modifier.padding(horizontal = 18.dp),
     )
 }
 
@@ -934,7 +926,7 @@ private fun oneUiSwitchColors() = SwitchDefaults.colors(
     checkedBorderColor = Color.Transparent,
     uncheckedThumbColor = Color(0xFFD1D5DB),
     uncheckedTrackColor = Color(0xFF3A3A42),
-    uncheckedBorderColor = Color.Transparent
+    uncheckedBorderColor = Color.Transparent,
 )
 
 @Composable
@@ -945,7 +937,7 @@ private fun SettingsSectionHeader(title: String) {
         fontSize = 13.sp,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         fontWeight = FontWeight.Medium,
-        modifier = Modifier.padding(start = 16.dp, bottom = 6.dp)
+        modifier = Modifier.padding(start = 16.dp, bottom = 6.dp),
     )
 }
 
@@ -956,24 +948,24 @@ private fun SettingsSwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onCheckedChange(!checked) }
             .padding(horizontal = 18.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier.size(28.dp),
-            contentAlignment = Alignment.Center
+            contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = iconTint,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(22.dp),
             )
         }
         Spacer(modifier = Modifier.width(14.dp))
@@ -982,22 +974,22 @@ private fun SettingsSwitchRow(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge.copy(
                     fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.Medium,
                 ),
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         Spacer(modifier = Modifier.width(12.dp))
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = oneUiSwitchColors()
+            colors = oneUiSwitchColors(),
         )
     }
 }
@@ -1009,24 +1001,24 @@ private fun SettingsNavRow(
     title: String,
     subtitle: String,
     subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    onClick: () -> Unit
+    onClick: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 15.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier.size(28.dp),
-            contentAlignment = Alignment.Center
+            contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = iconTint,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(22.dp),
             )
         }
         Spacer(modifier = Modifier.width(14.dp))
@@ -1035,15 +1027,15 @@ private fun SettingsNavRow(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge.copy(
                     fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.Medium,
                 ),
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = subtitleColor
+                color = subtitleColor,
             )
         }
         Spacer(modifier = Modifier.width(12.dp))
@@ -1051,7 +1043,7 @@ private fun SettingsNavRow(
             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp)
+            modifier = Modifier.size(20.dp),
         )
     }
 }
@@ -1062,7 +1054,7 @@ private fun SettingsRadioRow(
     subtitle: String,
     selected: Boolean,
     enabled: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
 ) {
     val contentAlpha = if (enabled) 1f else 0.48f
     Row(
@@ -1070,7 +1062,7 @@ private fun SettingsRadioRow(
             .fillMaxWidth()
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         RadioButton(
             selected = selected,
@@ -1080,9 +1072,9 @@ private fun SettingsRadioRow(
                 selectedColor = MaterialTheme.colorScheme.primary,
                 unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 disabledSelectedColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
-                disabledUnselectedColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                disabledUnselectedColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
             ),
-            modifier = Modifier.size(22.dp)
+            modifier = Modifier.size(22.dp),
         )
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -1090,15 +1082,15 @@ private fun SettingsRadioRow(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge.copy(
                     fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.Medium,
                 ),
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha)
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha),
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha)
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha),
             )
         }
     }

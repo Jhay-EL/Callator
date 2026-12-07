@@ -48,7 +48,7 @@ private val CallatorExpressiveDarkColors = darkColorScheme(
     error = Color(0xFFEF4444),
     onError = Color(0xFFFFFFFF),
     errorContainer = Color(0xFF5C1919),
-    onErrorContainer = Color(0xFFFEE2E2)
+    onErrorContainer = Color(0xFFFEE2E2),
 )
 
 private val CallatorExpressiveShapes = Shapes(
@@ -59,7 +59,7 @@ private val CallatorExpressiveShapes = Shapes(
     largeIncreased = RoundedCornerShape(24.dp),
     extraLarge = RoundedCornerShape(28.dp),
     extraLargeIncreased = RoundedCornerShape(32.dp),
-    extraExtraLarge = RoundedCornerShape(48.dp)
+    extraExtraLarge = RoundedCornerShape(48.dp),
 )
 
 private val BaseTypography = Typography()
@@ -68,35 +68,35 @@ private val CallatorExpressiveTypography = BaseTypography.copy(
     displaySmallEmphasized = BaseTypography.displaySmallEmphasized.copy(
         fontWeight = FontWeight.SemiBold,
         letterSpacing = (-0.5).sp,
-        fontFeatureSettings = "tnum"
+        fontFeatureSettings = "tnum",
     ),
     headlineLargeEmphasized = BaseTypography.headlineLargeEmphasized.copy(
         fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.4).sp
+        letterSpacing = (-0.4).sp,
     ),
     headlineMediumEmphasized = BaseTypography.headlineMediumEmphasized.copy(
-        fontWeight = FontWeight.Bold
+        fontWeight = FontWeight.Bold,
     ),
     titleMediumEmphasized = BaseTypography.titleMediumEmphasized.copy(
-        fontWeight = FontWeight.SemiBold
+        fontWeight = FontWeight.SemiBold,
     ),
     bodyLargeEmphasized = TextStyle(
         fontSize = 20.sp,
         lineHeight = 27.sp,
         fontWeight = FontWeight.Medium,
-        letterSpacing = 0.sp
-    )
+        letterSpacing = 0.sp,
+    ),
 )
 
 @Composable
 fun CallatorTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = true,
-    content: @Composable () -> Unit
+    content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
     val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+        dynamicColor && (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) -> {
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
 
@@ -109,6 +109,6 @@ fun CallatorTheme(
         motionScheme = MotionScheme.expressive(),
         shapes = CallatorExpressiveShapes,
         typography = CallatorExpressiveTypography,
-        content = content
+        content = content,
     )
 }

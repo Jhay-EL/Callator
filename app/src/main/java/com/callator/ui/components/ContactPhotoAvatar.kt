@@ -3,7 +3,6 @@ package com.callator.ui.components
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.net.Uri
 import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -31,6 +30,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import com.callator.ui.screens.extractInitials
 import com.callator.ui.screens.oneUiAvatarColor
 import kotlinx.coroutines.Dispatchers
@@ -39,7 +39,7 @@ import kotlinx.coroutines.withContext
 private object ContactPhotoCache {
     private val cache = object : LruCache<String, ImageBitmap>(96) {}
 
-    fun get(uri: String, maxDimPx: Int): ImageBitmap? = cache.get("$uri|$maxDimPx")
+    fun get(uri: String, maxDimPx: Int): ImageBitmap? = cache["$uri|$maxDimPx"]
 
     fun put(uri: String, maxDimPx: Int, bitmap: ImageBitmap) {
         cache.put("$uri|$maxDimPx", bitmap)
@@ -47,15 +47,15 @@ private object ContactPhotoCache {
 
     fun decodeFromUri(context: Context, uriString: String, maxDimPx: Int): ImageBitmap? {
         return runCatching {
-            val uri = Uri.parse(uriString)
+            val uri = uriString.toUri()
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(uri)?.use { stream ->
                 BitmapFactory.decodeStream(stream, null, bounds)
             }
             var sampleSize = 1
             val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
-            if (maxDim > maxDimPx && maxDimPx > 0) {
-                while (maxDim / (sampleSize * 2) >= maxDimPx) {
+            if (maxDimPx in (1..<maxDim)) {
+                while ((maxDim / (sampleSize * 2)) >= maxDimPx) {
                     sampleSize *= 2
                 }
             }
@@ -73,12 +73,12 @@ private object ContactPhotoCache {
 @Composable
 fun rememberContactPhotoBitmap(
     photoUri: String?,
-    maxDimPx: Int = 256
+    maxDimPx: Int = 256,
 ): ImageBitmap? {
     val context = LocalContext.current
     var bitmap by remember(photoUri, maxDimPx) {
         mutableStateOf(
-            if (!photoUri.isNullOrBlank()) ContactPhotoCache.get(photoUri, maxDimPx) else null
+            if (!photoUri.isNullOrBlank()) ContactPhotoCache.get(photoUri, maxDimPx) else null,
         )
     }
 
@@ -95,10 +95,7 @@ fun rememberContactPhotoBitmap(
         val decoded = withContext(Dispatchers.IO) {
             ContactPhotoCache.decodeFromUri(context, photoUri, maxDimPx)
         }
-        if (decoded != null) {
-            ContactPhotoCache.put(photoUri, maxDimPx, decoded)
-        }
-        bitmap = decoded
+        bitmap = decoded?.also { ContactPhotoCache.put(photoUri, maxDimPx, it) }
     }
 
     return bitmap
@@ -108,9 +105,9 @@ fun rememberContactPhotoBitmap(
 fun ContactPhotoAvatar(
     name: String,
     photoUri: String?,
+    modifier: Modifier = Modifier,
     size: Dp = 38.dp,
     fontSize: TextUnit? = null,
-    modifier: Modifier = Modifier
 ) {
     val maxDimPx = remember(size) { (size.value * 3).toInt().coerceIn(96, 512) }
     val bitmap = rememberContactPhotoBitmap(photoUri = photoUri, maxDimPx = maxDimPx)
@@ -123,21 +120,21 @@ fun ContactPhotoAvatar(
             .size(size)
             .clip(CircleShape)
             .background(avatarColor),
-        contentAlignment = Alignment.Center
+        contentAlignment = Alignment.Center,
     ) {
         if (bitmap != null) {
             Image(
                 bitmap = bitmap,
                 contentDescription = name,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize(),
             )
         } else {
             Text(
                 text = initials,
                 fontSize = resolvedFontSize,
                 fontWeight = FontWeight.Medium,
-                color = Color.White
+                color = Color.White,
             )
         }
     }

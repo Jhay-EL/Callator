@@ -77,22 +77,22 @@ import com.callator.data.CallIntentionPreset
 import com.callator.data.CallIntentionState
 import com.callator.network.ReplyPromptSupport
 import kotlinx.coroutines.delay
+import kotlin.time.Duration.Companion.milliseconds
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AiContextScreen(
     contextState: AiContextState,
-    intentionState: CallIntentionState = CallIntentionState(emptyList()),
     onSelectProfile: (String) -> Unit,
     onCreateProfile: (title: String, initialContent: String) -> Unit,
     onRenameProfile: (id: String, newTitle: String) -> Unit,
     onUpdateContent: (id: String, content: String) -> Unit,
     onDeleteProfile: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    intentionState: CallIntentionState = CallIntentionState(emptyList()),
     onCreateIntention: (title: String, intentionText: String) -> Unit = { _, _ -> },
     onUpdateIntention: (id: String, title: String, intentionText: String) -> Unit = { _, _, _ -> },
     onDeleteIntention: (String) -> Unit = {},
     isKeyboardOpen: Boolean = false,
-    modifier: Modifier = Modifier
 ) {
     var sectionIndex by rememberSaveable { mutableIntStateOf(0) }
     val sectionLabels = listOf("AI Notes", "Intentions")
@@ -101,13 +101,13 @@ fun AiContextScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(bottom = if (isKeyboardOpen) 12.dp else 100.dp)
+            .padding(bottom = if (isKeyboardOpen) 12.dp else 100.dp),
     ) {
         ButtonGroup(
             overflowIndicator = { menuState ->
                 ButtonGroupDefaults.OverflowIndicator(menuState = menuState)
             },
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth(),
         ) {
             sectionLabels.forEachIndexed { index, label ->
                 customItem(
@@ -123,14 +123,14 @@ fun AiContextScreen(
                             interactionSource = sectionInteractions[index],
                             modifier = Modifier
                                 .weight(1f)
-                                .animateWidth(sectionInteractions[index])
+                                .animateWidth(sectionInteractions[index]),
                         ) {
                             Text(label, maxLines = 1)
                         }
                     },
                     menuContent = {
                         DropdownMenuItem(text = { Text(label) }, onClick = { sectionIndex = index })
-                    }
+                    },
                 )
             }
         }
@@ -143,7 +143,7 @@ fun AiContextScreen(
                 onCreateIntention = onCreateIntention,
                 onUpdateIntention = onUpdateIntention,
                 onDeleteIntention = onDeleteIntention,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f),
             )
         } else {
             AiNotesManagerContent(
@@ -153,7 +153,7 @@ fun AiContextScreen(
                 onRenameProfile = onRenameProfile,
                 onUpdateContent = onUpdateContent,
                 onDeleteProfile = onDeleteProfile,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f),
             )
         }
     }
@@ -167,20 +167,20 @@ private fun AiNotesManagerContent(
     onRenameProfile: (id: String, newTitle: String) -> Unit,
     onUpdateContent: (id: String, content: String) -> Unit,
     onDeleteProfile: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     val activeProfile = contextState.activeProfile
     var draftText by remember(activeProfile?.id) {
         mutableStateOf(activeProfile?.content.orEmpty())
     }
-    var isSavingPending by remember(activeProfile?.id) { mutableStateOf(false) }
-    var showNewDialog by remember { mutableStateOf(false) }
-    var showRenameDialog by remember { mutableStateOf(false) }
+    var isSavingPending by remember(activeProfile?.id) { mutableStateOf(value = false) }
+    var showNewDialog by remember { mutableStateOf(value = false) }
+    var showRenameDialog by remember { mutableStateOf(value = false) }
 
     // Keep local draft synced if external profile switches or initializes
     LaunchedEffect(activeProfile?.id, activeProfile?.content) {
         val remote = activeProfile?.content.orEmpty()
-        if (!isSavingPending && draftText != remote) {
+        if (!isSavingPending && (draftText != remote)) {
             draftText = remote
         }
     }
@@ -193,7 +193,7 @@ private fun AiNotesManagerContent(
             return@LaunchedEffect
         }
         isSavingPending = true
-        delay(300)
+        delay(300.milliseconds)
         onUpdateContent(targetId, draftText)
         isSavingPending = false
     }
@@ -201,27 +201,25 @@ private fun AiNotesManagerContent(
     if (showNewDialog) {
         CreateProfileDialog(
             onDismiss = { showNewDialog = false },
-            onCreate = { title, useTemplate ->
-                val initial = if (useTemplate) AiContextRepository.JOB_INTERVIEW_TEMPLATE else ""
-                onCreateProfile(title, initial)
-                showNewDialog = false
-            }
-        )
+        ) { title, useTemplate ->
+            val initial = if (useTemplate) AiContextRepository.JOB_INTERVIEW_TEMPLATE else ""
+            onCreateProfile(title, initial)
+            showNewDialog = false
+        }
     }
 
-    if (showRenameDialog && activeProfile != null) {
+    if (showRenameDialog && (activeProfile != null)) {
         RenameProfileDialog(
             currentTitle = activeProfile.title,
             onDismiss = { showRenameDialog = false },
-            onConfirm = { newTitle ->
-                onRenameProfile(activeProfile.id, newTitle)
-                showRenameDialog = false
-            }
-        )
+        ) { newTitle ->
+            onRenameProfile(activeProfile.id, newTitle)
+            showRenameDialog = false
+        }
     }
 
     Column(
-        modifier = modifier.fillMaxSize()
+        modifier = modifier.fillMaxSize(),
     ) {
         // Switchable Profile Chips
         Row(
@@ -229,33 +227,33 @@ private fun AiNotesManagerContent(
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            contextState.profiles.forEach { profile ->
-                val selected = profile.id == activeProfile?.id
+            contextState.profiles.forEach { (id, title) ->
+                val selected = id == activeProfile?.id
                 FilterChip(
                     selected = selected,
                     onClick = {
-                        if (activeProfile != null && draftText != activeProfile.content) {
+                        if ((activeProfile != null) && (draftText != activeProfile.content)) {
                             onUpdateContent(activeProfile.id, draftText)
                         }
-                        onSelectProfile(profile.id)
+                        onSelectProfile(id)
                     },
                     leadingIcon = if (selected) {
                         {
                             Icon(
                                 imageVector = Icons.Default.Check,
                                 contentDescription = null,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(16.dp),
                             )
                         }
                     } else null,
                     label = {
                         Text(
-                            text = profile.title,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                            text = title,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                         )
-                    }
+                    },
                 )
             }
 
@@ -265,10 +263,10 @@ private fun AiNotesManagerContent(
                     Icon(
                         imageVector = Icons.Default.Add,
                         contentDescription = null,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(16.dp),
                     )
                 },
-                label = { Text("New") }
+                label = { Text("New") },
             )
         }
 
@@ -277,22 +275,22 @@ private fun AiNotesManagerContent(
         // Active Profile Controls + Template Action
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f),
             ) {
                 Icon(
                     imageVector = Icons.Default.AutoAwesome,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(18.dp),
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = activeProfile?.title ?: "AI Context",
-                    style = MaterialTheme.typography.titleMediumEmphasized
+                    style = MaterialTheme.typography.titleMediumEmphasized,
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 val trimmedLen = draftText.trim().length
@@ -303,7 +301,7 @@ private fun AiNotesManagerContent(
                     } else {
                         MaterialTheme.colorScheme.surfaceContainerHigh
                     },
-                    shape = MaterialTheme.shapes.small
+                    shape = MaterialTheme.shapes.small,
                 ) {
                     Text(
                         text = buildString {
@@ -316,7 +314,7 @@ private fun AiNotesManagerContent(
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                     )
                 }
             }
@@ -326,7 +324,7 @@ private fun AiNotesManagerContent(
                     Icon(
                         imageVector = Icons.Default.Edit,
                         contentDescription = "Rename profile",
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(20.dp),
                     )
                 }
                 if (contextState.profiles.size > 1) {
@@ -335,26 +333,26 @@ private fun AiNotesManagerContent(
                             imageVector = Icons.Default.Delete,
                             contentDescription = "Delete profile",
                             tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
             }
         }
 
-        if (draftText.isBlank() && activeProfile != null) {
+        if (draftText.isBlank() && (activeProfile != null)) {
             Spacer(modifier = Modifier.height(6.dp))
             FilledTonalButton(
                 onClick = {
                     draftText = AiContextRepository.JOB_INTERVIEW_TEMPLATE
                     onUpdateContent(activeProfile.id, draftText)
                 },
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
             ) {
                 Icon(
                     imageVector = Icons.Default.PostAdd,
                     contentDescription = null,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(18.dp),
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Insert Job Interview Template")
@@ -368,17 +366,17 @@ private fun AiNotesManagerContent(
             onValueChange = { draftText = it },
             placeholder = {
                 Text(
-                    "Write your personal details like a notepad (name, city/address, job experience, skills, hobbies, availability)...\n\nDuring Italian calls, AI will use this active profile to suggest replies on screen."
+                    "Write your personal details like a notepad (name, city/address, job experience, skills, hobbies, availability)...\n\nDuring Italian calls, AI will use this active profile to suggest replies on screen.",
                 )
             },
             shape = MaterialTheme.shapes.extraLarge,
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ),
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
+                .weight(1f),
         )
     }
 }
@@ -386,10 +384,10 @@ private fun AiNotesManagerContent(
 @Composable
 private fun CreateProfileDialog(
     onDismiss: () -> Unit,
-    onCreate: (title: String, useInterviewTemplate: Boolean) -> Unit
+    onCreate: (title: String, useInterviewTemplate: Boolean) -> Unit,
 ) {
     var title by remember { mutableStateOf("") }
-    var useTemplate by remember { mutableStateOf(true) }
+    var useTemplate by remember { mutableStateOf(value = true) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -403,20 +401,20 @@ private fun CreateProfileDialog(
                     placeholder = { Text("e.g., Software Interview") },
                     singleLine = true,
                     shape = MaterialTheme.shapes.large,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = "Start with Job Interview template",
                         style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
                     )
                     Switch(
                         checked = useTemplate,
-                        onCheckedChange = { useTemplate = it }
+                        onCheckedChange = { useTemplate = it },
                     )
                 }
             }
@@ -424,7 +422,7 @@ private fun CreateProfileDialog(
         confirmButton = {
             Button(
                 onClick = { onCreate(title, useTemplate) },
-                enabled = title.trim().isNotEmpty()
+                enabled = title.trim().isNotEmpty(),
             ) {
                 Text("Create")
             }
@@ -433,7 +431,7 @@ private fun CreateProfileDialog(
             TextButton(onClick = onDismiss) {
                 Text("Cancel")
             }
-        }
+        },
     )
 }
 
@@ -441,7 +439,7 @@ private fun CreateProfileDialog(
 private fun RenameProfileDialog(
     currentTitle: String,
     onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit
+    onConfirm: (String) -> Unit,
 ) {
     var title by remember { mutableStateOf(currentTitle) }
 
@@ -455,13 +453,13 @@ private fun RenameProfileDialog(
                 label = { Text("Profile name") },
                 singleLine = true,
                 shape = MaterialTheme.shapes.large,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
             )
         },
         confirmButton = {
             Button(
                 onClick = { onConfirm(title) },
-                enabled = title.trim().isNotEmpty()
+                enabled = title.trim().isNotEmpty(),
             ) {
                 Text("Save")
             }
@@ -470,7 +468,7 @@ private fun RenameProfileDialog(
             TextButton(onClick = onDismiss) {
                 Text("Cancel")
             }
-        }
+        },
     )
 }
 
@@ -481,10 +479,10 @@ private fun IntentionsManagerContent(
     onCreateIntention: (title: String, intentionText: String) -> Unit,
     onUpdateIntention: (id: String, title: String, intentionText: String) -> Unit,
     onDeleteIntention: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     var editingPreset by remember { mutableStateOf<CallIntentionPreset?>(null) }
-    var showCreateDialog by remember { mutableStateOf(false) }
+    var showCreateDialog by remember { mutableStateOf(value = false) }
 
     if (showCreateDialog) {
         IntentionEditorDialog(
@@ -492,52 +490,50 @@ private fun IntentionsManagerContent(
             initialTitle = "",
             initialDetail = "",
             onDismiss = { showCreateDialog = false },
-            onConfirm = { title, detail ->
-                onCreateIntention(title, detail)
-                showCreateDialog = false
-            }
-        )
+        ) { title, detail ->
+            onCreateIntention(title, detail)
+            showCreateDialog = false
+        }
     }
 
-    editingPreset?.let { preset ->
+    editingPreset?.let { (id, title, intentionText) ->
         IntentionEditorDialog(
             dialogTitle = "Edit Call Intention",
-            initialTitle = preset.title,
-            initialDetail = preset.intentionText,
+            initialTitle = title,
+            initialDetail = intentionText,
             onDismiss = { editingPreset = null },
-            onConfirm = { title, detail ->
-                onUpdateIntention(preset.id, title, detail)
-                editingPreset = null
-            }
-        )
+        ) { newTitle, detail ->
+            onUpdateIntention(id, newTitle, detail)
+            editingPreset = null
+        }
     }
 
     Column(modifier = modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "Saved Call Intentions",
-                    style = MaterialTheme.typography.titleMediumEmphasized
+                    style = MaterialTheme.typography.titleMediumEmphasized,
                 )
                 Text(
                     text = "Quickly select why you're calling or answering before speaking.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Spacer(modifier = Modifier.width(8.dp))
             FilledTonalButton(
                 onClick = { showCreateDialog = true },
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             ) {
                 Icon(
                     imageVector = Icons.Default.Add,
                     contentDescription = null,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(16.dp),
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text("New")
@@ -551,7 +547,7 @@ private fun IntentionsManagerContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                contentAlignment = Alignment.Center
+                contentAlignment = Alignment.Center,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(
@@ -559,26 +555,26 @@ private fun IntentionsManagerContent(
                             .size(64.dp)
                             .clip(MaterialShapes.Cookie9Sided.toShape())
                             .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                        contentAlignment = Alignment.Center
+                        contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             imageVector = Icons.Default.Flag,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(28.dp),
                         )
                     }
                     Text(
                         text = "No saved intentions yet",
                         style = MaterialTheme.typography.titleMediumEmphasized,
-                        modifier = Modifier.padding(top = 12.dp)
+                        modifier = Modifier.padding(top = 12.dp),
                     )
                     Text(
                         text = "Create reusable intentions like requesting a medical certificate or booking an appointment.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(top = 4.dp, start = 24.dp, end = 24.dp)
+                        modifier = Modifier.padding(top = 4.dp, start = 24.dp, end = 24.dp),
                     )
                 }
             }
@@ -587,21 +583,21 @@ private fun IntentionsManagerContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                itemsIndexed(presets, key = { _, item -> item.id }) { index, preset ->
+                itemsIndexed(presets, key = { _, (id) -> id }) { index, preset ->
                     SegmentedListItem(
                         onClick = { editingPreset = preset },
                         shapes = ListItemDefaults.segmentedShapes(index, presets.size),
                         colors = ListItemDefaults.segmentedColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                         ),
                         leadingContent = {
                             Icon(
                                 imageVector = Icons.Default.Flag,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(20.dp),
                             )
                         },
                         supportingContent = if (preset.intentionText.isNotBlank() &&
@@ -613,7 +609,7 @@ private fun IntentionsManagerContent(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         } else null,
@@ -623,7 +619,7 @@ private fun IntentionsManagerContent(
                                     Icon(
                                         imageVector = Icons.Default.Edit,
                                         contentDescription = "Edit intention",
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(18.dp),
                                     )
                                 }
                                 IconButton(onClick = { onDeleteIntention(preset.id) }) {
@@ -631,18 +627,18 @@ private fun IntentionsManagerContent(
                                         imageVector = Icons.Default.Delete,
                                         contentDescription = "Delete intention",
                                         tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(18.dp),
                                     )
                                 }
                             }
-                        }
+                        },
                     ) {
                         Text(
                             text = preset.title,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -657,7 +653,7 @@ private fun IntentionEditorDialog(
     initialTitle: String,
     initialDetail: String,
     onDismiss: () -> Unit,
-    onConfirm: (title: String, detail: String) -> Unit
+    onConfirm: (title: String, detail: String) -> Unit,
 ) {
     var title by remember { mutableStateOf(initialTitle) }
     var detail by remember { mutableStateOf(initialDetail) }
@@ -666,32 +662,32 @@ private fun IntentionEditorDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
+            decorFitsSystemWindows = false,
+        ),
     ) {
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             border = BorderStroke(
                 width = 0.8.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
             ),
             modifier = Modifier
                 .fillMaxWidth()
                 .imePadding()
-                .padding(horizontal = 10.dp, vertical = 12.dp)
+                .padding(horizontal = 10.dp, vertical = 12.dp),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp, vertical = 18.dp)
+                    .padding(horizontal = 18.dp, vertical = 18.dp),
             ) {
                 Text(
                     text = dialogTitle,
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -704,9 +700,9 @@ private fun IntentionEditorDialog(
                     shape = MaterialTheme.shapes.large,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     ),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
                 )
 
                 Spacer(modifier = Modifier.height(12.dp))
@@ -720,11 +716,11 @@ private fun IntentionEditorDialog(
                     shape = MaterialTheme.shapes.large,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 216.dp, max = 320.dp)
+                        .heightIn(min = 216.dp, max = 320.dp),
                 )
 
                 Spacer(modifier = Modifier.height(6.dp))
@@ -733,7 +729,7 @@ private fun IntentionEditorDialog(
                     text = "${detail.length}/${ReplyPromptSupport.MAX_INTENTION_CHARS}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.align(Alignment.End)
+                    modifier = Modifier.align(Alignment.End),
                 )
 
                 Spacer(modifier = Modifier.height(10.dp))
@@ -741,7 +737,7 @@ private fun IntentionEditorDialog(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TextButton(onClick = onDismiss) {
                         Text("Cancel")
@@ -750,7 +746,7 @@ private fun IntentionEditorDialog(
                     Button(
                         onClick = { onConfirm(title, detail) },
                         enabled = title.trim().isNotEmpty(),
-                        shape = RoundedCornerShape(50)
+                        shape = RoundedCornerShape(50),
                     ) {
                         Text("Save")
                     }
