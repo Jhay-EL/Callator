@@ -67,6 +67,7 @@ class OnDeviceTranslationManager(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var prepareJob: Job? = null
+    private var refreshJob: Job? = null
 
     private val _status = MutableStateFlow<OnDeviceLocalStatus>(OnDeviceLocalStatus.Checking)
     val status: StateFlow<OnDeviceLocalStatus> = _status.asStateFlow()
@@ -104,7 +105,29 @@ class OnDeviceTranslationManager(
     private suspend fun probeAsr(): ResolvedAsr? {
         val advanced = buildSpeechRecognizer(SpeechRecognizerOptions.Mode.MODE_ADVANCED)
         val advStatus = runCatching { advanced.checkStatus() }.getOrDefault(FeatureStatus.UNAVAILABLE)
+        if (advStatus == FeatureStatus.AVAILABLE) {
+            return ResolvedAsr(
+                mode = SpeechRecognizerOptions.Mode.MODE_ADVANCED,
+                modeLabel = "Speech (Advanced)",
+                featureStatus = advStatus,
+                recognizer = advanced
+            )
+        }
+
+        val basic = buildSpeechRecognizer(SpeechRecognizerOptions.Mode.MODE_BASIC)
+        val basicStatus = runCatching { basic.checkStatus() }.getOrDefault(FeatureStatus.UNAVAILABLE)
+        if (basicStatus == FeatureStatus.AVAILABLE) {
+            runCatching { advanced.close() }
+            return ResolvedAsr(
+                mode = SpeechRecognizerOptions.Mode.MODE_BASIC,
+                modeLabel = "Speech (Basic)",
+                featureStatus = basicStatus,
+                recognizer = basic
+            )
+        }
+
         if (advStatus != FeatureStatus.UNAVAILABLE) {
+            runCatching { basic.close() }
             return ResolvedAsr(
                 mode = SpeechRecognizerOptions.Mode.MODE_ADVANCED,
                 modeLabel = "Speech (Advanced)",
@@ -114,8 +137,6 @@ class OnDeviceTranslationManager(
         }
         runCatching { advanced.close() }
 
-        val basic = buildSpeechRecognizer(SpeechRecognizerOptions.Mode.MODE_BASIC)
-        val basicStatus = runCatching { basic.checkStatus() }.getOrDefault(FeatureStatus.UNAVAILABLE)
         if (basicStatus != FeatureStatus.UNAVAILABLE) {
             return ResolvedAsr(
                 mode = SpeechRecognizerOptions.Mode.MODE_BASIC,
@@ -146,8 +167,12 @@ class OnDeviceTranslationManager(
         if (force) {
             prepareJob?.cancel()
             prepareJob = null
+            refreshJob?.cancel()
+            refreshJob = null
+        } else if (refreshJob?.isActive == true || prepareJob?.isActive == true) {
+            return
         }
-        scope.launch { refreshStatus(ignoreActivePrepareJob = force) }
+        refreshJob = scope.launch { refreshStatus(ignoreActivePrepareJob = force) }
     }
 
     suspend fun refreshStatus(
@@ -156,7 +181,9 @@ class OnDeviceTranslationManager(
         if (!ignoreActivePrepareJob && prepareJob?.isActive == true) {
             return@withContext _status.value
         }
-        _status.value = OnDeviceLocalStatus.Checking
+        if (ignoreActivePrepareJob || _status.value !is OnDeviceLocalStatus.Ready) {
+            _status.value = OnDeviceLocalStatus.Checking
+        }
 
         val resolved = try {
             val asr = probeAsr()
@@ -483,6 +510,10 @@ class OnDeviceLiveTranslatorClient(
     @Volatile
     private var activeContextNote: String = ""
 
+    override fun updateContextNote(contextNote: String) {
+        activeContextNote = contextNote
+    }
+
     override fun connect(
         targetLanguageCode: String,
         contextNote: String,
@@ -564,8 +595,13 @@ class OnDeviceLiveTranslatorClient(
                 }
             } catch (_: CancellationException) {
                 // Expected on disconnect
-            } catch (_: Throwable) {
-                // Channel closed on disconnect
+            } catch (t: Throwable) {
+                if (isConnected.compareAndSet(true, false)) {
+                    this@OnDeviceLiveTranslatorClient.listener?.onPhaseChanged(
+                        ConnectionPhase.ERROR,
+                        t.message ?: "Live translator loop failed"
+                    )
+                }
             }
         }
 
@@ -814,6 +850,13 @@ class OnDeviceLiveTranslatorClient(
                 }
             } catch (_: CancellationException) {
                 // Expected on disconnect
+            } catch (t: Throwable) {
+                if (isConnected.compareAndSet(true, false)) {
+                    this@OnDeviceLiveTranslatorClient.listener?.onPhaseChanged(
+                        ConnectionPhase.ERROR,
+                        t.message ?: "Speech recognition failed"
+                    )
+                }
             } finally {
                 synchronized(sessionLock) {
                     if (activeWriteChannel === writeChannel) {
