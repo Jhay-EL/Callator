@@ -124,6 +124,7 @@ class InCallActivity : ComponentActivity() {
             // Match the Samsung One UI dark palette used across the dialer screens.
             CallatorTheme(darkTheme = true, dynamicColor = false) {
                 val activeCall by app.callRepository.activeCall.collectAsState()
+                val translationUiState by app.translationController.uiState.collectAsState()
                 val (
                     isTranslating,
                     isRecording,
@@ -139,7 +140,7 @@ class InCallActivity : ComponentActivity() {
                     _,
                     activeIntention,
                     activeIntentionId,
-                ) = app.translationController.uiState.collectAsState().value
+                ) = translationUiState
                 val (
                     _,
                     _,
@@ -179,6 +180,7 @@ class InCallActivity : ComponentActivity() {
                     phase = phase,
                     statusNote = statusNote,
                     errorMessage = errorMessage,
+                    audioWarning = translationUiState.audioWarning,
                     recordingError = recordingError,
                     captions = captions,
                     showOriginalSpeech = showOriginalSpeech,
@@ -243,10 +245,14 @@ class InCallActivity : ComponentActivity() {
                             CallTranslationService.startRecording(this@InCallActivity)
                         }
                     },
-                ) {
-                    app.settingsRepository.setAudioSourceOption(CallAudioSourceOption.VOICE_CALL)
-                    CallTranslationService.start(this@InCallActivity)
-                }
+                    onSwitchToVoiceCallAndRetry = {
+                        if (isTranslating) {
+                            app.translationController.stopTranslation()
+                        }
+                        app.settingsRepository.setAudioSourceOption(CallAudioSourceOption.VOICE_CALL)
+                        CallTranslationService.start(this@InCallActivity)
+                    },
+                )
             }
         }
     }
@@ -283,6 +289,7 @@ private fun InCallScreen(
     phase: ConnectionPhase,
     statusNote: String?,
     errorMessage: String?,
+    audioWarning: String?,
     recordingError: String?,
     captions: List<CaptionEntry>,
     showOriginalSpeech: Boolean,
@@ -663,6 +670,22 @@ private fun InCallScreen(
                         }
                     }
 
+                    if (!audioWarning.isNullOrBlank() && errorMessage.isNullOrBlank() && captions.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = audioWarning,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+
                     if (!recordingError.isNullOrBlank() && (recordingError != errorMessage)) {
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
@@ -679,22 +702,41 @@ private fun InCallScreen(
                             modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(
-                                text = when {
-                                    phase == ConnectionPhase.CONNECTING ->
-                                        "Preparing on-device Italian→English translator..."
-                                    isTranslating ->
-                                        "Listening to caller..."
-                                    call?.status == CallUiStatus.DIALING ->
-                                        "Calling... Choose an intention in the dropdown below to prepare your opening."
-                                    else ->
-                                        "Tap Translate below to start caller-only English captions."
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.padding(horizontal = 16.dp),
-                            )
+                            ) {
+                                Text(
+                                    text = when {
+                                        !audioWarning.isNullOrBlank() ->
+                                            audioWarning
+                                        phase == ConnectionPhase.CONNECTING ->
+                                            "Preparing on-device Italian→English translator..."
+                                        isTranslating ->
+                                            "Listening to caller..."
+                                        call?.status == CallUiStatus.DIALING ->
+                                            "Calling... Choose an intention in the dropdown below to prepare your opening."
+                                        else ->
+                                            "Tap Translate below to start caller-only English captions."
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (!audioWarning.isNullOrBlank()) {
+                                        MaterialTheme.colorScheme.tertiary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    textAlign = TextAlign.Center,
+                                )
+                                if (!audioWarning.isNullOrBlank() && (currentAudioSource == CallAudioSourceOption.VOICE_DOWNLINK)) {
+                                    FilledTonalButton(
+                                        onClick = onSwitchToVoiceCallAndRetry,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    ) {
+                                        Text("Try VOICE_CALL")
+                                    }
+                                }
+                            }
                         }
                     } else {
                         LazyColumn(
