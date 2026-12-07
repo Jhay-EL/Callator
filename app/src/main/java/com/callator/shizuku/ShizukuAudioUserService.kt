@@ -94,18 +94,30 @@ class ShizukuAudioUserService(private val serviceContext: Context?) : ICallerAud
             {
                 Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
                 val buffer = ByteArray(FRAME_BYTES)
+                var totalBytes = 0L
+                var nonZeroLogged = false
                 try {
                     while (isCapturing.get()) {
                         val read = recorder.read(buffer, 0, buffer.size)
                         if (read > 0) {
+                            totalBytes += read
+                            if (!nonZeroLogged && hasNonZeroSample(buffer, read)) {
+                                nonZeroLogged = true
+                                Log.i(TAG, "First non-zero PCM packet read ($read bytes, source=$audioSource)")
+                            }
                             stream.write(buffer, 0, read)
                         } else if (read < 0) {
+                            Log.w(TAG, "AudioRecord.read returned $read for source=$audioSource")
                             break
                         }
                     }
                 } catch (_: IOException) {
                     // Expected when the app closes the read end of the pipe.
                 } finally {
+                    Log.i(
+                        TAG,
+                        "Capture stopped source=$audioSource totalBytes=$totalBytes nonZero=$nonZeroLogged",
+                    )
                     isCapturing.set(false)
                     cleanupResources()
                 }
@@ -230,6 +242,15 @@ class ShizukuAudioUserService(private val serviceContext: Context?) : ICallerAud
             }
         }
         outputStream = null
+    }
+
+    private fun hasNonZeroSample(buffer: ByteArray, length: Int): Boolean {
+        val evenLen = length and 1.inv()
+        for (i in 0 until evenLen step 2) {
+            val sample = (buffer[i].toInt() and 0xFF) or (buffer[i + 1].toInt() shl 8)
+            if (sample != 0) return true
+        }
+        return false
     }
 
     private fun safeClose(pfd: ParcelFileDescriptor) {

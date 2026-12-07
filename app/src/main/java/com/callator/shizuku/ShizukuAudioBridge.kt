@@ -37,7 +37,9 @@ class ShizukuAudioBridge(private val context: Context) {
     private val _status = MutableStateFlow(computeStatus())
     val status: StateFlow<ShizukuStatus> = _status.asStateFlow()
 
+    private val bridgeLock = Any()
     private var remoteService: ICallerAudioService? = null
+    private var isBinding = false
     private var readJob: Job? = null
     private var readPipe: ParcelFileDescriptor? = null
     private var pendingCapture: PendingCapture? = null
@@ -62,7 +64,10 @@ class ShizukuAudioBridge(private val context: Context) {
     }
 
     private val binderDeadListener = Shizuku.OnBinderDeadListener {
-        remoteService = null
+        synchronized(bridgeLock) {
+            remoteService = null
+            isBinding = false
+        }
         refreshStatus()
     }
 
@@ -71,8 +76,10 @@ class ShizukuAudioBridge(private val context: Context) {
             if (requestCode == SHIZUKU_PERMISSION_REQUEST_CODE) {
                 refreshStatus()
                 if (grantResult == PackageManager.PERMISSION_GRANTED) {
-                    pendingCapture?.let { (audioSource, onPcmChunk, onError) ->
-                        pendingCapture = null
+                    val capture = synchronized(bridgeLock) {
+                        pendingCapture.also { pendingCapture = null }
+                    }
+                    capture?.let { (audioSource, onPcmChunk, onError) ->
                         startCapture(audioSource, onPcmChunk, onError)
                     }
                 }
@@ -82,22 +89,27 @@ class ShizukuAudioBridge(private val context: Context) {
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             if ((binder == null) || !binder.pingBinder()) {
-                pendingCapture?.let { capture ->
-                    capture.onError("Shizuku UserService binder died")
+                val capture = synchronized(bridgeLock) {
+                    isBinding = false
+                    pendingCapture.also { pendingCapture = null }
                 }
-                pendingCapture = null
+                capture?.onError("Shizuku UserService binder died")
                 return
             }
             val service = ICallerAudioService.Stub.asInterface(binder)
-            remoteService = service
-            pendingCapture?.let { capture ->
-                pendingCapture = null
-                startStreamWithService(service, capture)
+            val capture = synchronized(bridgeLock) {
+                isBinding = false
+                remoteService = service
+                pendingCapture.also { pendingCapture = null }
             }
+            capture?.let { startStreamWithService(service, it) }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
-            remoteService = null
+            synchronized(bridgeLock) {
+                remoteService = null
+                isBinding = false
+            }
         }
     }
 
@@ -128,10 +140,23 @@ class ShizukuAudioBridge(private val context: Context) {
 
     fun prewarmService() {
         if (refreshStatus() != ShizukuStatus.READY) return
-        val existing = remoteService
-        if ((existing != null) && existing.asBinder().pingBinder()) return
-        runCatching {
+        val shouldBind = synchronized(bridgeLock) {
+            val existing = remoteService
+            val isRemoteAlive = (existing != null) && existing.asBinder().pingBinder()
+            val bind = !isRemoteAlive && !isBinding
+            if (bind) {
+                isBinding = true
+            }
+            bind
+        }
+        if (!shouldBind) return
+        val started = runCatching {
             Shizuku.bindUserService(userServiceArgs, serviceConnection)
+        }.isSuccess
+        if (!started) {
+            synchronized(bridgeLock) {
+                isBinding = false
+            }
         }
     }
 
@@ -152,15 +177,34 @@ class ShizukuAudioBridge(private val context: Context) {
         }
 
         val capture = PendingCapture(audioSource, onPcmChunk, onError)
-        val existing = remoteService
-        if ((existing != null) && existing.asBinder().pingBinder()) {
-            startStreamWithService(existing, capture)
-        } else {
-            pendingCapture = capture
+        var shouldBind = false
+        val readyService = synchronized(bridgeLock) {
+            val existing = remoteService
+            if ((existing != null) && existing.asBinder().pingBinder()) {
+                existing
+            } else {
+                pendingCapture = capture
+                if (!isBinding) {
+                    isBinding = true
+                    shouldBind = true
+                }
+                null
+            }
+        }
+
+        if (readyService != null) {
+            startStreamWithService(readyService, capture)
+            return
+        }
+
+        if (shouldBind) {
             try {
                 Shizuku.bindUserService(userServiceArgs, serviceConnection)
             } catch (t: Throwable) {
-                pendingCapture = null
+                synchronized(bridgeLock) {
+                    isBinding = false
+                    pendingCapture = null
+                }
                 onError("Failed to bind Shizuku UserService: ${t.message}")
             }
         }
@@ -177,7 +221,9 @@ class ShizukuAudioBridge(private val context: Context) {
         }
         val readEnd = pipe[0]
         val writeEnd = pipe[1]
-        readPipe = readEnd
+        synchronized(bridgeLock) {
+            readPipe = readEnd
+        }
 
         val error = try {
             service.startCapture(writeEnd, capture.audioSource)
@@ -195,12 +241,14 @@ class ShizukuAudioBridge(private val context: Context) {
                 readEnd.close()
             } catch (_: IOException) {
             }
-            readPipe = null
+            synchronized(bridgeLock) {
+                if (readPipe === readEnd) readPipe = null
+            }
             capture.onError(error)
             return
         }
 
-        readJob = scope.launch {
+        val job = scope.launch {
             val inputStream = ParcelFileDescriptor.AutoCloseInputStream(readEnd)
             val buffer = ByteArray(PCM_CHUNK_BYTES)
             try {
@@ -221,23 +269,32 @@ class ShizukuAudioBridge(private val context: Context) {
                 }
             }
         }
+        synchronized(bridgeLock) {
+            readJob = job
+        }
     }
 
     fun stopCapture() {
-        pendingCapture = null
-        readJob?.cancel()
-        readJob = null
+        val serviceToStop: ICallerAudioService?
+        val pipeToClose: ParcelFileDescriptor?
+        synchronized(bridgeLock) {
+            pendingCapture = null
+            readJob?.cancel()
+            readJob = null
+            pipeToClose = readPipe
+            readPipe = null
+            serviceToStop = remoteService
+        }
 
-        readPipe?.let { pfd ->
+        pipeToClose?.let { pfd ->
             try {
                 pfd.close()
             } catch (_: IOException) {
             }
         }
-        readPipe = null
 
         try {
-            remoteService?.stopCapture()
+            serviceToStop?.stopCapture()
         } catch (_: Throwable) {
         }
     }
@@ -245,6 +302,10 @@ class ShizukuAudioBridge(private val context: Context) {
     @Suppress("unused")
     fun release() {
         stopCapture()
+        synchronized(bridgeLock) {
+            isBinding = false
+            remoteService = null
+        }
         try {
             Shizuku.unbindUserService(userServiceArgs, serviceConnection, true)
         } catch (_: Throwable) {
