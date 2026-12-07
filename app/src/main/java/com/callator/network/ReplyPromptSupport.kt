@@ -7,12 +7,12 @@ import org.json.JSONObject
 
 data class ReplySuggestion(
     val italian: String,
-    val english: String
+    val english: String,
 )
 
 data class TranscriptTurnInput(
     val originalSpeech: String,
-    val translatedEnglish: String
+    val translatedEnglish: String,
 )
 
 sealed interface SuggestionResult {
@@ -30,24 +30,51 @@ internal object ReplyPromptSupport {
 
     private val LEADING_BULLET_REGEX = Regex("^([0-9]+[.)]|[-*•])\\s*")
     private val JSON_NOISE_REGEX = Regex("^[\"{}\\[\\],]+|^\"(suggestions|italian|english)\"\\s*:")
+    private val PROVIDER_NOTEPAD_HINTS = listOf(
+        "receptionist", "restaurant", "ristorante", "manager", "host",
+        "cameriere", "operatore", "customer service", "assistenza clienti", "segreteria",
+    )
+    private val ROLE_REVERSAL_PHRASES = listOf(
+        "per quante persone",
+        "quante persone desidera",
+        "desidera prenotare",
+        "vuole prenotare",
+        "come posso aiutarla",
+        "come posso aiutarti",
+        "in cosa posso esserle",
+        "in cosa posso aiut",
+        "come posso esserle utile",
+        "a che nome posso segnare",
+        "for how many people",
+        "how many guests",
+        "would you like to book",
+        "would you like to reserve",
+        "how can i help you",
+        "how may i help",
+        "how may i assist",
+        "what can i do for you",
+    )
 
     fun buildSystemPrompt(
         language: AiSuggestionLanguage = AiSuggestionLanguage.BILINGUAL_IT_EN,
-        tone: AiSuggestionTone = AiSuggestionTone.BALANCED
+        tone: AiSuggestionTone = AiSuggestionTone.BALANCED,
     ): String {
         val toneRule = when (tone) {
             AiSuggestionTone.BALANCED ->
-                "Match the formality of the caller and context."
+                "Match the formality of the other speaker and context."
             AiSuggestionTone.FORMAL ->
                 "Use a polite, formal, respectful tone (in Italian use formal 'Lei', e.g., for an employer, lawyer, or office)."
             AiSuggestionTone.INFORMAL ->
                 "Use a warm, casual, friendly tone (in Italian use informal 'tu', as when speaking with a friend)."
         }
-        val identityRule = "You ARE the person described in USER NOTEPAD speaking directly in the first person ('I'/'io') on this phone call. " +
-            "NEVER act as an AI assistant, receptionist, or operator, NEVER offer to assist/help the other person unless explicitly part of your role in USER NOTEPAD, " +
+        val identityRule = "You ARE the user described in USER NOTEPAD speaking directly in the first person ('I'/'io') on this phone call. " +
+            "The other party is on the other end of the line. " +
+            "NEVER act as an AI assistant, receptionist, restaurant/office staff, or operator, " +
+            "NEVER say 'sono disponibile' to offer your services, 'per quante persone desidera prenotare', or 'come posso aiutarla' " +
+            "unless USER NOTEPAD explicitly states that is your job, " +
             "and NEVER refer to the user in the third person or offer to connect/transfer the call. " +
             "Use ONLY facts from USER NOTEPAD for personal details; if missing, reply politely without inventing facts. " +
-            "If CALL INTENTION is provided, align replies with that goal."
+            "When CALL INTENTION is present, phrase what YOU say to ask/request/achieve that goal."
         return when (language) {
             AiSuggestionLanguage.BILINGUAL_IT_EN ->
                 "$identityRule $toneRule " +
@@ -81,19 +108,19 @@ internal object ReplyPromptSupport {
     fun buildUnifiedPrefix(
         userNotepad: String,
         language: AiSuggestionLanguage = AiSuggestionLanguage.BILINGUAL_IT_EN,
-        tone: AiSuggestionTone = AiSuggestionTone.BALANCED
+        tone: AiSuggestionTone = AiSuggestionTone.BALANCED,
     ): String = "${buildSystemPrompt(language, tone)}\n\n${buildNotepadPrefix(userNotepad)}\n\n"
 
     private fun directionInstruction(direction: CallDirection): String = when (direction) {
         CallDirection.OUTGOING ->
-            "CALL DIRECTION: Outgoing call (you placed this call to the other person)."
+            "CALL DIRECTION: Outgoing call (YOU called the other person/business as the customer/caller)."
         CallDirection.INCOMING ->
-            "CALL DIRECTION: Incoming call (the other person called you)."
+            "CALL DIRECTION: Incoming call (the other person called YOU)."
     }
 
     fun buildOpeningPrompt(
         callIntention: String = "",
-        callDirection: CallDirection = CallDirection.INCOMING
+        callDirection: CallDirection = CallDirection.INCOMING,
     ): String = buildString {
         append(directionInstruction(callDirection))
         append('\n')
@@ -104,17 +131,20 @@ internal object ReplyPromptSupport {
             append('\n')
             append(
                 "TURN: Opening sentence before conversation starts. " +
-                    "Speak in first person ('I'/'io'), greet briefly, state your name if in USER NOTEPAD, and state this intention concisely."
+                    "Speak in first person ('I'/'io') as the requester asking or telling the OTHER person about YOUR CALL INTENTION " +
+                    "(e.g., ask them for availability/appointment/help). " +
+                    "NEVER answer as the business/manager asking how many people or saying you are available to take a booking.",
             )
         } else if (callDirection == CallDirection.OUTGOING) {
             append(
                 "TURN: Opening sentence before conversation starts (outgoing call answered). " +
-                    "Speak in first person ('I'/'io'): give 1-2 brief polite greetings introducing yourself if relevant (never ask 'how can I help you')."
+                    "Speak in first person ('I'/'io') as the caller initiating the call: greet briefly and introduce yourself if relevant " +
+                    "(never ask 'how can I help you' or offer service).",
             )
         } else {
             append(
                 "TURN: Opening sentence before conversation starts (answering incoming call). " +
-                    "Speak in first person ('I'/'io'): give 1-2 brief natural phone greetings (e.g., 'Pronto?')."
+                    "Speak in first person ('I'/'io'): give 1-2 brief natural phone greetings (e.g., 'Pronto?').",
             )
         }
     }
@@ -123,14 +153,15 @@ internal object ReplyPromptSupport {
         recentTurns: List<TranscriptTurnInput>,
         latestTurn: TranscriptTurnInput,
         callIntention: String = "",
-        callDirection: CallDirection = CallDirection.INCOMING
+        callDirection: CallDirection = CallDirection.INCOMING,
     ): String {
         val cleanIntention = callIntention.trim().take(MAX_INTENTION_CHARS)
         val transcriptBlock = recentTurns
             .takeLast(MAX_RECENT_TURNS)
-            .mapIndexedNotNull { idx, turn ->
-                val en = turn.translatedEnglish.trim().take(MAX_HISTORY_TURN_CHARS)
-                val it = turn.originalSpeech.trim().take(MAX_HISTORY_TURN_CHARS)
+            .asSequence()
+            .mapIndexedNotNull { idx, (originalSpeech, translatedEnglish) ->
+                val en = translatedEnglish.trim().take(MAX_HISTORY_TURN_CHARS)
+                val it = originalSpeech.trim().take(MAX_HISTORY_TURN_CHARS)
                 val summary = en.ifBlank { it }
                 if (summary.isBlank()) null else "${idx + 1}. $summary"
             }
@@ -152,14 +183,40 @@ internal object ReplyPromptSupport {
             if (cleanIntention.isNotEmpty()) {
                 append("CALL INTENTION: ")
                 append(cleanIntention)
-                append('\n')
+                append(" (YOU are pursuing this goal — NEVER answer as the other side's staff.)\n")
             }
             append('\n')
-            append("RECENT CALLER TURNS:\n")
+            append("OTHER SPEAKER (RECENT):\n")
             append(transcriptBlock)
-            append("\n\nLATEST CALLER UTTERANCE:\n")
+            append("\n\nOTHER SPEAKER JUST SAID:\n")
             append(latestBlock)
         }
+    }
+
+    fun isRoleReversedSuggestion(
+        suggestion: ReplySuggestion,
+        userNotepad: String,
+        callDirection: CallDirection,
+        callIntention: String,
+    ): Boolean {
+        val hasRequesterContext = (callDirection == CallDirection.OUTGOING) || callIntention.isNotBlank()
+        if (!hasRequesterContext) return false
+
+        val noteLower = userNotepad.lowercase()
+        if (PROVIDER_NOTEPAD_HINTS.any { noteLower.contains(it) }) return false
+
+        val combined = "${suggestion.italian} ${suggestion.english}".lowercase()
+        if (ROLE_REVERSAL_PHRASES.any { combined.contains(it) }) return true
+
+        val asksAvailability = callIntention.contains("availab", ignoreCase = true) ||
+            callIntention.contains("prenot", ignoreCase = true) ||
+            callIntention.contains("book", ignoreCase = true) ||
+            callIntention.contains("table", ignoreCase = true) ||
+            callIntention.contains("seat", ignoreCase = true)
+        return asksAvailability &&
+            (combined.contains("sono disponibile") ||
+                combined.contains("i am available") ||
+                combined.contains("i'm available"))
     }
 
     /**
@@ -170,7 +227,7 @@ internal object ReplyPromptSupport {
     fun parseSuggestions(
         rawText: String,
         language: AiSuggestionLanguage = AiSuggestionLanguage.BILINGUAL_IT_EN,
-        isFinal: Boolean = true
+        isFinal: Boolean = true,
     ): List<ReplySuggestion> {
         val cleaned = stripMarkdownFences(rawText.trim())
         if (cleaned.isEmpty()) return emptyList()
@@ -193,7 +250,7 @@ internal object ReplyPromptSupport {
 
     fun parseLineFormattedSuggestions(
         rawText: String,
-        language: AiSuggestionLanguage = AiSuggestionLanguage.BILINGUAL_IT_EN
+        language: AiSuggestionLanguage = AiSuggestionLanguage.BILINGUAL_IT_EN,
     ): List<ReplySuggestion> {
         val results = mutableListOf<ReplySuggestion>()
         for (rawLine in rawText.lines()) {
@@ -274,7 +331,7 @@ internal object ReplyPromptSupport {
     private fun extractJsonObject(text: String): String {
         val start = text.indexOf('{')
         val end = text.lastIndexOf('}')
-        return if (start >= 0 && end > start) {
+        return if (start in (0..<end)) {
             text.substring(start, end + 1)
         } else {
             text

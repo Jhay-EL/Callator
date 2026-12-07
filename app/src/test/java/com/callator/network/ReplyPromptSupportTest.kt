@@ -211,4 +211,43 @@ class ReplyPromptSupportTest {
         )
         assertTrue(incoming.contains("Incoming call"))
     }
+
+    @Test
+    fun roleReversalGuardFlagsProviderRepliesOnOutgoingOrIntentionCalls() {
+        val managerReply = ReplySuggestion(
+            italian = "Sì, sono disponibile. Per quante persone desidera prenotare?",
+            english = "Yes, I am available. For how many people would you like to book?"
+        )
+        assertTrue(
+            ReplyPromptSupport.isRoleReversedSuggestion(
+                suggestion = managerReply,
+                userNotepad = "Name: John Lloyd\nCity: Milan",
+                callDirection = CallDirection.OUTGOING,
+                callIntention = "Ask for availability and prenotate a seat for 2 persons"
+            )
+        )
+
+        val callerReply = ReplySuggestion(
+            italian = "Buongiorno, vorrei chiedere se avete disponibilità per due persone.",
+            english = "Good morning, I would like to ask if you have availability for two people."
+        )
+        assertTrue(
+            !ReplyPromptSupport.isRoleReversedSuggestion(
+                suggestion = callerReply,
+                userNotepad = "Name: John Lloyd\nCity: Milan",
+                callDirection = CallDirection.OUTGOING,
+                callIntention = "Ask for availability and prenotate a seat for 2 persons"
+            )
+        )
+
+        // Do not filter legitimate staff replies if the user's own profile is a restaurant/receptionist.
+        assertTrue(
+            !ReplyPromptSupport.isRoleReversedSuggestion(
+                suggestion = managerReply,
+                userNotepad = "Name: Marco\nRole: Restaurant manager",
+                callDirection = CallDirection.INCOMING,
+                callIntention = "Take table bookings"
+            )
+        )
+    }
 }

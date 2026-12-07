@@ -309,6 +309,54 @@ class OnDeviceReplySuggestionClientTest {
         assertEquals(2, seenRequests.size)
     }
 
+    @Test
+    fun roleReversedRestaurantReplyTriggersCorrectionRetryWithoutLeakingToPartials() = runTest {
+        var attempt = 0
+        val fakeModel = Proxy.newProxyInstance(
+            GenerativeModel::class.java.classLoader,
+            arrayOf(GenerativeModel::class.java)
+        ) { _, method, _ ->
+            when (method.name) {
+                "checkStatus" -> FeatureStatus.AVAILABLE
+                "isCachingFeatureAvailable" -> false
+                "isSystemPromptAvailable" -> false
+                "warmup" -> Unit
+                "close" -> Unit
+                "generateContentStream" -> {
+                    attempt++
+                    val line = if (attempt == 1) {
+                        "1. Sì, sono disponibile. Per quante persone desidera prenotare? || Yes, I am available. For how many people would you like to book?\n"
+                    } else {
+                        "1. Buongiorno, avete disponibilità per due persone? || Good morning, do you have availability for two people?\n"
+                    }
+                    flow {
+                        emit(newGenerateContentResponse(line))
+                    }
+                }
+                else -> null
+            }
+        } as GenerativeModel
+
+        val client = OnDeviceReplySuggestionClient(modelProvider = { fakeModel })
+        val partialEmissions = mutableListOf<List<ReplySuggestion>>()
+        val result = client.generateSuggestions(
+            userNotepad = "Name: John Lloyd",
+            recentTurns = emptyList(),
+            latestTurn = TranscriptTurnInput("", ""),
+            callIntention = "Ask for availability and prenotate a seat for 2 persons",
+            callDirection = CallDirection.OUTGOING,
+            isOpeningTurn = true,
+            onPartialSuggestions = { partialEmissions.add(it) }
+        )
+
+        assertTrue(result is SuggestionResult.Success)
+        val success = result as SuggestionResult.Success
+        assertEquals(1, success.suggestions.size)
+        assertTrue(success.suggestions[0].italian.contains("disponibilità"))
+        assertTrue(partialEmissions.flatten().none { it.italian.contains("desidera prenotare") })
+        assertEquals(2, attempt)
+    }
+
     private fun createFakeGenerativeModel(
         explicitCachingAvailable: Boolean,
         streamChunks: List<String>,
