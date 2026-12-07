@@ -1,6 +1,7 @@
 package com.callator.network
 
 import android.os.ParcelFileDescriptor
+import android.util.Log
 import com.callator.audio.CallRecorder
 import com.callator.audio.PcmAudioConditioner
 import com.google.android.gms.tasks.Task
@@ -74,6 +75,13 @@ class OnDeviceTranslationManager(
 
     @Volatile
     private var cachedMlKitTranslator: Translator? = null
+
+    private val warmedRecognizerLock = Any()
+
+    @Volatile
+    private var warmedRecognizer: SpeechRecognizer? = null
+
+    private var warmupJob: Job? = null
 
     private data class ResolvedAsr(
         val mode: Int,
@@ -331,7 +339,30 @@ class OnDeviceTranslationManager(
         }
     }
 
+    private fun takeWarmedRecognizer(): SpeechRecognizer? {
+        return synchronized(warmedRecognizerLock) {
+            warmedRecognizer.also { warmedRecognizer = null }
+        }
+    }
+
+    fun releaseCallWarmup() {
+        warmupJob?.cancel()
+        warmupJob = null
+        takeWarmedRecognizer()?.let { rec ->
+            scope.launch { runCatching { rec.close() } }
+        }
+    }
+
     internal suspend fun acquireReadyRecognizer(): Result<SpeechRecognizer> {
+        takeWarmedRecognizer()?.let { warmed ->
+            val warmStatus = runCatching { warmed.checkStatus() }.getOrDefault(FeatureStatus.UNAVAILABLE)
+            if (warmStatus == FeatureStatus.AVAILABLE) {
+                Log.i(TAG, "Reusing pre-warmed on-device SpeechRecognizer")
+                return Result.success(warmed)
+            }
+            runCatching { warmed.close() }
+        }
+
         val (_, _, featureStatus, speechRecognizer) = probeAsr()
             ?: return Result.failure(
                 IllegalStateException("On-device speech recognition is unavailable on this device."),
@@ -484,11 +515,34 @@ class OnDeviceTranslationManager(
     }
 
     fun warmupAsync() {
-        scope.launch {
+        if (warmupJob?.isActive == true) return
+        warmupJob = scope.launch {
             runCatching {
                 if (isMlKitModelsDownloaded()) {
                     // Warm up native ML Kit IT->EN dictionary in background.
                     getOrCreateMlKitTranslator().translate("ciao").awaitResult()
+                }
+            }
+            val alreadyWarmed = synchronized(warmedRecognizerLock) { warmedRecognizer != null }
+            if (!alreadyWarmed) {
+                runCatching {
+                    val asr = probeAsr()
+                    if (asr != null) {
+                        if (asr.featureStatus == FeatureStatus.AVAILABLE) {
+                            var replaced: SpeechRecognizer? = null
+                            synchronized(warmedRecognizerLock) {
+                                if (warmedRecognizer == null) {
+                                    warmedRecognizer = asr.recognizer
+                                } else {
+                                    replaced = asr.recognizer
+                                }
+                            }
+                            replaced?.let { runCatching { it.close() } }
+                            Log.i(TAG, "Pre-warmed SpeechRecognizer (${asr.modeLabel})")
+                        } else {
+                            runCatching { asr.recognizer.close() }
+                        }
+                    }
                 }
             }
         }
@@ -496,6 +550,10 @@ class OnDeviceTranslationManager(
 
     fun createLiveTranslator(preferNanoContext: Boolean = false): LiveCallTranslator =
         OnDeviceLiveTranslatorClient(this, preferNanoContext)
+
+    private companion object {
+        const val TAG = "OnDeviceLiveTrans"
+    }
 }
 
 /**
@@ -519,6 +577,10 @@ class OnDeviceLiveTranslatorClient(
     private var activeSilenceMs = 0L
     private var activeSessionMs = 0L
     private var activeAsrSessionJob: Job? = null
+    private var hasOpenedAnyPipe = false
+    private var hasLoggedNonSilentAudio = false
+    private var consecEmptyPipes = 0
+    private var consecutiveAsrErrors = 0
 
     private data class FinalUtterance(
         val segmentSeq: Long,
@@ -567,10 +629,15 @@ class OnDeviceLiveTranslatorClient(
     ) {
         disconnect()
         audioConditioner.reset()
+        hasOpenedAnyPipe = false
+        hasLoggedNonSilentAudio = false
+        consecEmptyPipes = 0
+        consecutiveAsrErrors = 0
         this.listener = listener
         updateContextNote(contextNote)
         isConnected.set(true)
         isReady.set(false)
+        Log.i(TAG, "Connecting on-device translator")
         listener.onPhaseChanged(ConnectionPhase.CONNECTING)
 
         val transChannel = Channel<FinalUtterance>(
@@ -748,10 +815,12 @@ class OnDeviceLiveTranslatorClient(
 
                 recognizer = readyRecognizer
                 isReady.set(true)
+                Log.i(TAG, "On-device translator READY")
                 this@OnDeviceLiveTranslatorClient.listener?.onPhaseChanged(ConnectionPhase.READY)
             } catch (_: CancellationException) {
                 // Expected on disconnect
             } catch (t: Throwable) {
+                Log.w(TAG, "On-device translator setup failed", t)
                 if (isConnected.compareAndSet(true, false)) {
                     this@OnDeviceLiveTranslatorClient.listener?.onPhaseChanged(
                         ConnectionPhase.ERROR,
@@ -767,8 +836,16 @@ class OnDeviceLiveTranslatorClient(
         val chunkDurationMs = (pcmBytes.size * 1000L) / BYTES_PER_SECOND
         if (chunkDurationMs <= 0L) return
 
-        val (processedPcm, _, isVoiced) = audioConditioner.processChunk(pcmBytes)
+        val (processedPcm, rawFilteredRms, isVoiced, rawPeakAbs) = audioConditioner.processChunk(pcmBytes)
         if (processedPcm.isEmpty()) return
+
+        if (!hasLoggedNonSilentAudio && (rawPeakAbs > NON_SILENT_SAMPLE_PEAK)) {
+            hasLoggedNonSilentAudio = true
+            Log.i(
+                TAG,
+                "First non-silent PCM chunk peak=$rawPeakAbs filteredRms=${rawFilteredRms.toInt()} voiced=$isVoiced",
+            )
+        }
 
         var channelToStart: Channel<ByteArray>? = null
         var preRollSnapshot: List<ByteArray> = emptyList()
@@ -778,7 +855,13 @@ class OnDeviceLiveTranslatorClient(
             if (!isConnected.get() || !isReady.get()) return
             val existingChannel = activeWriteChannel
             if (existingChannel == null) {
-                if (isVoiced) {
+                val shouldOpenPipe = when {
+                    !hasOpenedAnyPipe -> (rawPeakAbs > NON_SILENT_SAMPLE_PEAK) || isVoiced
+                    consecEmptyPipes == 0 -> (rawPeakAbs >= WAKE_PEAK_THRESHOLD) || isVoiced
+                    else -> isVoiced || (rawPeakAbs >= WAKE_AFTER_IDLE_PEAK_THRESHOLD)
+                }
+                if (shouldOpenPipe) {
+                    hasOpenedAnyPipe = true
                     val newChannel = Channel<ByteArray>(
                         capacity = MAX_AUDIO_CHUNKS,
                         onBufferOverflow = BufferOverflow.DROP_OLDEST,
@@ -796,7 +879,7 @@ class OnDeviceLiveTranslatorClient(
             } else {
                 existingChannel.trySend(processedPcm)
                 activeSessionMs += chunkDurationMs
-                if (isVoiced) {
+                if (isVoiced || (rawPeakAbs >= HOLD_PEAK_THRESHOLD)) {
                     activeSilenceMs = 0L
                 } else {
                     activeSilenceMs += chunkDurationMs
@@ -879,9 +962,12 @@ class OnDeviceLiveTranslatorClient(
             var currentSeq = utteranceCounter.incrementAndGet()
             var currentSegmentId = "local-$currentSeq"
             var pendingPartial = ""
+            var hadSpeechOutput = false
+            var pipeErrored = false
             try {
                 previousSessionJob?.join()
                 if (!isConnected.get()) return@launch
+                Log.i(TAG, "Starting ASR pipe session seg=$currentSegmentId preRoll=${preRoll.size}")
                 val request = SpeechRecognizerRequest.Builder().apply {
                     audioSource = AudioSource.fromPfd(readPipe, AudioSource.Mode.STREAMING)
                 }.build()
@@ -914,6 +1000,12 @@ class OnDeviceLiveTranslatorClient(
                         is SpeechRecognizerResponse.PartialTextResponse -> {
                             val text = response.text.trim()
                             if (text.isNotEmpty() && (text != pendingPartial)) {
+                                if (!hadSpeechOutput) {
+                                    Log.i(TAG, "ASR first partial seg=$currentSegmentId len=${text.length}")
+                                }
+                                hadSpeechOutput = true
+                                consecEmptyPipes = 0
+                                consecutiveAsrErrors = 0
                                 pendingPartial = text
                                 listener?.onSegmentUpdate(
                                     segmentId = currentSegmentId,
@@ -936,16 +1028,38 @@ class OnDeviceLiveTranslatorClient(
                         is SpeechRecognizerResponse.FinalTextResponse -> {
                             val text = response.text.trim()
                             if (text.isNotEmpty()) {
+                                Log.i(TAG, "ASR final seg=$currentSegmentId len=${text.length}")
+                                hadSpeechOutput = true
+                                consecEmptyPipes = 0
+                                consecutiveAsrErrors = 0
                                 submitFinalUtterance(text)
                             }
                         }
 
                         is SpeechRecognizerResponse.ErrorResponse -> {
-                            // Silence/timeout in a turn pipe can simply reset for the next utterance.
+                            pipeErrored = true
+                            val errCode = response.e.errorCode
+                            val errMsg = response.e.message
+                            Log.w(TAG, "ASR ErrorResponse seg=$currentSegmentId code=$errCode msg=$errMsg")
+                            if (hadSpeechOutput && pendingPartial.isNotBlank()) {
+                                submitFinalUtterance(pendingPartial)
+                            } else if (!hadSpeechOutput) {
+                                consecutiveAsrErrors++
+                                consecEmptyPipes++
+                                if (consecutiveAsrErrors >= MAX_CONSECUTIVE_ASR_ERRORS) {
+                                    if (isConnected.compareAndSet(true, false)) {
+                                        this@OnDeviceLiveTranslatorClient.listener?.onPhaseChanged(
+                                            ConnectionPhase.ERROR,
+                                            errMsg ?: "Speech recognition error (code $errCode)",
+                                        )
+                                    }
+                                }
+                            }
                         }
 
                         SpeechRecognizerResponse.CompletedResponse -> {
                             if (pendingPartial.isNotBlank()) {
+                                hadSpeechOutput = true
                                 submitFinalUtterance(pendingPartial)
                             }
                         }
@@ -953,11 +1067,21 @@ class OnDeviceLiveTranslatorClient(
                 }
 
                 if (isConnected.get() && pendingPartial.isNotBlank()) {
+                    hadSpeechOutput = true
                     submitFinalUtterance(pendingPartial)
+                }
+                if (!pipeErrored) {
+                    if (hadSpeechOutput) {
+                        consecEmptyPipes = 0
+                        consecutiveAsrErrors = 0
+                    } else {
+                        consecEmptyPipes++
+                    }
                 }
             } catch (_: CancellationException) {
                 // Expected on disconnect
             } catch (t: Throwable) {
+                Log.w(TAG, "ASR pipe session threw exception", t)
                 if (isConnected.compareAndSet(true, false)) {
                     this@OnDeviceLiveTranslatorClient.listener?.onPhaseChanged(
                         ConnectionPhase.ERROR,
@@ -1029,15 +1153,21 @@ class OnDeviceLiveTranslatorClient(
     }
 
     private companion object {
+        const val TAG = "OnDeviceLiveTrans"
         const val SAMPLE_RATE_HZ = CallRecorder.SAMPLE_RATE_HZ
         const val BYTES_PER_SECOND = SAMPLE_RATE_HZ * 2
         const val PRE_ROLL_MAX_BYTES = (BYTES_PER_SECOND * 500) / 1000
         const val TRAILING_SILENCE_PAD_BYTES = (BYTES_PER_SECOND * 160) / 1000
-        const val SESSION_SILENCE_CLOSE_MS = 1350L
+        const val SESSION_SILENCE_CLOSE_MS = 2200L
         const val MAX_SESSION_MS = 25_000L
         const val MAX_AUDIO_CHUNKS = 256
         const val MAX_PENDING_TRANSLATIONS = 16
         const val MAX_RECENT_TURNS_FOR_REFINE = 2
+        const val NON_SILENT_SAMPLE_PEAK = 8
+        const val WAKE_PEAK_THRESHOLD = 48
+        const val WAKE_AFTER_IDLE_PEAK_THRESHOLD = 160
+        const val HOLD_PEAK_THRESHOLD = 140
+        const val MAX_CONSECUTIVE_ASR_ERRORS = 3
     }
 }
 
