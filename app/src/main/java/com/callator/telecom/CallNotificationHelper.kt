@@ -21,70 +21,36 @@ import com.callator.ui.InCallActivity
  */
 object CallNotificationHelper {
 
-    private const val CHANNEL_ID = "callator_incoming_calls"
+    private const val INCOMING_CHANNEL_ID = "callator_incoming_calls"
+    private const val ONGOING_CHANNEL_ID = "callator_ongoing_calls"
     private const val INCOMING_NOTIFICATION_ID = 2001
+    private const val ONGOING_NOTIFICATION_ID = 2002
 
     const val ACTION_ANSWER_CALL = "com.callator.telecom.ACTION_ANSWER_CALL"
     const val ACTION_DECLINE_CALL = "com.callator.telecom.ACTION_DECLINE_CALL"
+    const val ACTION_HANGUP_CALL = "com.callator.telecom.ACTION_HANGUP_CALL"
+
+    private data class CallerMeta(
+        val number: String,
+        val displayName: String,
+        val person: Person
+    )
 
     fun showIncomingCallNotification(context: Context, call: Call) {
         runCatching {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
-            ensureChannel(manager)
+            ensureIncomingChannel(manager)
+            manager.cancel(ONGOING_NOTIFICATION_ID)
 
-            val details = call.details
-            val number = details?.handle?.schemeSpecificPart?.takeIf { it.isNotBlank() } ?: "Unknown"
-            val displayName = details?.callerDisplayName?.takeIf { it.isNotBlank() }
-                ?: (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    details?.contactDisplayName?.takeIf { it.isNotBlank() }
-                } else {
-                    null
-                })
-                ?: number
+            val caller = resolveCallerMeta(call)
+            val fullScreenPendingIntent = buildInCallPendingIntent(context)
+            val answerPendingIntent = buildActionPendingIntent(context, 1, ACTION_ANSWER_CALL)
+            val declinePendingIntent = buildActionPendingIntent(context, 2, ACTION_DECLINE_CALL)
 
-            val fullScreenIntent = Intent(context, InCallActivity::class.java).apply {
-                addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                        Intent.FLAG_ACTIVITY_NO_USER_ACTION
-                )
-            }
-            val fullScreenPendingIntent = PendingIntent.getActivity(
-                context,
-                0,
-                fullScreenIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-
-            val answerIntent = Intent(context, CallActionReceiver::class.java).apply {
-                action = ACTION_ANSWER_CALL
-            }
-            val answerPendingIntent = PendingIntent.getBroadcast(
-                context,
-                1,
-                answerIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-
-            val declineIntent = Intent(context, CallActionReceiver::class.java).apply {
-                action = ACTION_DECLINE_CALL
-            }
-            val declinePendingIntent = PendingIntent.getBroadcast(
-                context,
-                2,
-                declineIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-
-            val caller = Person.Builder()
-                .setName(displayName)
-                .setImportant(true)
-                .build()
-
-            val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            val notification = NotificationCompat.Builder(context, INCOMING_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_callator_notification)
-                .setContentTitle(displayName)
-                .setContentText(if (displayName != number) number else "Incoming call")
+                .setContentTitle(caller.displayName)
+                .setContentText(if (caller.displayName != caller.number) caller.number else "Incoming call")
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setCategory(NotificationCompat.CATEGORY_CALL)
                 .setOngoing(true)
@@ -93,7 +59,7 @@ object CallNotificationHelper {
                 .setFullScreenIntent(fullScreenPendingIntent, true)
                 .setStyle(
                     NotificationCompat.CallStyle.forIncomingCall(
-                        caller,
+                        caller.person,
                         declinePendingIntent,
                         answerPendingIntent
                     )
@@ -104,6 +70,42 @@ object CallNotificationHelper {
         }
     }
 
+    fun showOngoingCallNotification(
+        context: Context,
+        call: Call,
+        statusLabel: String
+    ) {
+        runCatching {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            ensureOngoingChannel(manager)
+            manager.cancel(INCOMING_NOTIFICATION_ID)
+
+            val caller = resolveCallerMeta(call)
+            val openPendingIntent = buildInCallPendingIntent(context)
+            val hangUpPendingIntent = buildActionPendingIntent(context, 3, ACTION_HANGUP_CALL)
+
+            val notification = NotificationCompat.Builder(context, ONGOING_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_callator_notification)
+                .setContentTitle(caller.displayName)
+                .setContentText(statusLabel)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setOngoing(true)
+                .setAutoCancel(false)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(openPendingIntent)
+                .setStyle(
+                    NotificationCompat.CallStyle.forOngoingCall(
+                        caller.person,
+                        hangUpPendingIntent
+                    )
+                )
+                .build()
+
+            manager.notify(ONGOING_NOTIFICATION_ID, notification)
+        }
+    }
+
     fun cancelIncomingCallNotification(context: Context) {
         runCatching {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -111,15 +113,87 @@ object CallNotificationHelper {
         }
     }
 
-    private fun ensureChannel(manager: NotificationManager) {
+    fun cancelAllCallNotifications(context: Context) {
+        runCatching {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            manager.cancel(INCOMING_NOTIFICATION_ID)
+            manager.cancel(ONGOING_NOTIFICATION_ID)
+        }
+    }
+
+    private fun resolveCallerMeta(call: Call): CallerMeta {
+        val details = call.details
+        val number = details?.handle?.schemeSpecificPart?.takeIf { it.isNotBlank() } ?: "Unknown"
+        val displayName = details?.callerDisplayName?.takeIf { it.isNotBlank() }
+            ?: (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                details?.contactDisplayName?.takeIf { it.isNotBlank() }
+            } else {
+                null
+            })
+            ?: number
+        val person = Person.Builder()
+            .setName(displayName)
+            .setImportant(true)
+            .build()
+        return CallerMeta(number = number, displayName = displayName, person = person)
+    }
+
+    private fun buildInCallPendingIntent(context: Context): PendingIntent {
+        val intent = Intent(context, InCallActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_NO_USER_ACTION
+            )
+        }
+        return PendingIntent.getActivity(
+            context,
+            0,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun buildActionPendingIntent(
+        context: Context,
+        requestCode: Int,
+        action: String
+    ): PendingIntent {
+        val intent = Intent(context, CallActionReceiver::class.java).apply {
+            this.action = action
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun ensureIncomingChannel(manager: NotificationManager) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
-                CHANNEL_ID,
+                INCOMING_CHANNEL_ID,
                 "Incoming Calls",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "Incoming phone call alerts"
                 // Telecom handles system ringtone/vibration when IN_CALL_SERVICE_RINGING is false.
+                setSound(null, null)
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+            }
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    private fun ensureOngoingChannel(manager: NotificationManager) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                ONGOING_CHANNEL_ID,
+                "Ongoing Calls",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Ongoing and dialing phone calls"
                 setSound(null, null)
                 lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
             }
@@ -143,8 +217,9 @@ class CallActionReceiver : BroadcastReceiver() {
                 }
             }
 
-            CallNotificationHelper.ACTION_DECLINE_CALL -> {
-                CallNotificationHelper.cancelIncomingCallNotification(context)
+            CallNotificationHelper.ACTION_DECLINE_CALL,
+            CallNotificationHelper.ACTION_HANGUP_CALL -> {
+                CallNotificationHelper.cancelAllCallNotifications(context)
                 app.callRepository.disconnectOrRejectCall()
             }
         }

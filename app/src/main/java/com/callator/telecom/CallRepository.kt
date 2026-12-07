@@ -67,6 +67,7 @@ class CallRepository(
     private var currentDirection: CallDirection = CallDirection.INCOMING
     private var callCreatedAtMillis: Long = 0L
     private var hasSavedCurrentCall: Boolean = false
+    private var hasActivatedCurrentCall: Boolean = false
 
     fun attachInCallService(service: InCallService?) {
         inCallService = service
@@ -90,15 +91,13 @@ class CallRepository(
         val initialState = callStateCompat(call)
         if (isNewCall) {
             hasSavedCurrentCall = false
+            hasActivatedCurrentCall = false
             callCreatedAtMillis = System.currentTimeMillis()
             currentDirection = resolveDirection(call, initialState)
-            translationController.startNewCallSession()
+            translationController.startNewCallSession(currentDirection)
         }
         updateCallSnapshot(call, initialState)
-        if (initialState == Call.STATE_ACTIVE) {
-            translationController.onCallActivated()
-            CallTranslationService.startAutoFeaturesIfEnabled(context)
-        }
+        activateCurrentCallIfNeeded(initialState)
     }
 
     fun onCallDetailsChanged(call: Call) {
@@ -106,6 +105,7 @@ class CallRepository(
         val state = callStateCompat(call)
         currentDirection = resolveDirection(call, state)
         updateCallSnapshot(call, state)
+        activateCurrentCallIfNeeded(state)
     }
 
     fun onCallStateChanged(call: Call, state: Int) {
@@ -117,14 +117,18 @@ class CallRepository(
         }
 
         updateCallSnapshot(call, state)
+        activateCurrentCallIfNeeded(state)
 
-        when (state) {
-            Call.STATE_ACTIVE -> {
-                translationController.onCallActivated()
-                CallTranslationService.startAutoFeaturesIfEnabled(context)
-            }
-            Call.STATE_DISCONNECTED -> finalizeCurrentCall()
+        if (state == Call.STATE_DISCONNECTED) {
+            finalizeCurrentCall()
         }
+    }
+
+    private fun activateCurrentCallIfNeeded(state: Int) {
+        if (!shouldActivateOnState(state, hasActivatedCurrentCall)) return
+        hasActivatedCurrentCall = true
+        translationController.onCallActivated(currentDirection)
+        CallTranslationService.startAutoFeaturesIfEnabled(context)
     }
 
     fun onCallRemoved(call: Call) {
@@ -141,6 +145,7 @@ class CallRepository(
             return
         }
         hasSavedCurrentCall = true
+        hasActivatedCurrentCall = false
 
         val snapshot = translationController.finishCallAndSnapshot()
         CallTranslationService.stopAll(context)
@@ -171,7 +176,8 @@ class CallRepository(
                 startedAtMillis = startedAt,
                 durationSeconds = durationSec,
                 captions = savedCaptions,
-                recordingPath = snapshot.recordingPath
+                recordingPath = snapshot.recordingPath,
+                intention = snapshot.intention
             )
         )
     }
@@ -370,6 +376,10 @@ class CallRepository(
         internal fun isRingingCallState(state: Int): Boolean {
             return state == Call.STATE_RINGING ||
                 (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && state == Call.STATE_SIMULATED_RINGING)
+        }
+
+        internal fun shouldActivateOnState(state: Int, alreadyActivated: Boolean): Boolean {
+            return state == Call.STATE_ACTIVE && !alreadyActivated
         }
 
         internal fun mapCallUiStatus(state: Int, direction: CallDirection): CallUiStatus {

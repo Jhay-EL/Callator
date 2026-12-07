@@ -3,6 +3,7 @@ package com.callator.telecom
 import android.telecom.Call
 import com.callator.data.CallDirection
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -35,5 +36,14 @@ class CallRepositoryTest {
     @Test
     fun `isRingingCallState detects STATE_RINGING`() {
         assertTrue(CallRepository.isRingingCallState(Call.STATE_RINGING))
+    }
+
+    @Test
+    fun `shouldActivateOnState triggers once when transitioning from dialing to active`() {
+        assertFalse(CallRepository.shouldActivateOnState(Call.STATE_NEW, alreadyActivated = false))
+        assertFalse(CallRepository.shouldActivateOnState(Call.STATE_CONNECTING, alreadyActivated = false))
+        assertFalse(CallRepository.shouldActivateOnState(Call.STATE_DIALING, alreadyActivated = false))
+        assertTrue(CallRepository.shouldActivateOnState(Call.STATE_ACTIVE, alreadyActivated = false))
+        assertFalse(CallRepository.shouldActivateOnState(Call.STATE_ACTIVE, alreadyActivated = true))
     }
 }

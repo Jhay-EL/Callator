@@ -24,20 +24,12 @@ class CallatorInCallService : InCallService() {
     private val callCallback = object : Call.Callback() {
         override fun onStateChanged(call: Call, state: Int) {
             callRepository.onCallStateChanged(call, state)
-            if (CallRepository.isRingingCallState(state)) {
-                ringtonePlayer.startRinging(settingsRepository.settings.value)
-                CallNotificationHelper.showIncomingCallNotification(this@CallatorInCallService, call)
-            } else {
-                ringtonePlayer.stop()
-                CallNotificationHelper.cancelIncomingCallNotification(this@CallatorInCallService)
-            }
+            syncCallAlerts(call, state)
         }
 
         override fun onDetailsChanged(call: Call, details: Call.Details) {
             callRepository.onCallDetailsChanged(call)
-            if (CallRepository.isRingingCallState(CallRepository.callStateCompat(call))) {
-                CallNotificationHelper.showIncomingCallNotification(this@CallatorInCallService, call)
-            }
+            syncCallAlerts(call, CallRepository.callStateCompat(call))
         }
     }
 
@@ -49,7 +41,7 @@ class CallatorInCallService : InCallService() {
 
     override fun onDestroy() {
         ringtonePlayer.stop()
-        CallNotificationHelper.cancelIncomingCallNotification(this)
+        CallNotificationHelper.cancelAllCallNotifications(this)
         callRepository.attachInCallService(null)
         super.onDestroy()
     }
@@ -64,12 +56,7 @@ class CallatorInCallService : InCallService() {
             return
         }
 
-        if (CallRepository.isRingingCallState(state)) {
-            ringtonePlayer.startRinging(settingsRepository.settings.value)
-        }
-        if (CallRepository.isRingingCallState(state) || isIncomingCall(call, state)) {
-            CallNotificationHelper.showIncomingCallNotification(this, call)
-        }
+        syncCallAlerts(call, state)
 
         runCatching {
             val intent = Intent(this, InCallActivity::class.java).apply {
@@ -87,9 +74,37 @@ class CallatorInCallService : InCallService() {
     override fun onCallRemoved(call: Call) {
         runCatching { call.unregisterCallback(callCallback) }
         ringtonePlayer.stop()
-        CallNotificationHelper.cancelIncomingCallNotification(this)
+        CallNotificationHelper.cancelAllCallNotifications(this)
         callRepository.onCallRemoved(call)
         super.onCallRemoved(call)
+    }
+
+    private fun syncCallAlerts(call: Call, state: Int) {
+        when {
+            CallRepository.isRingingCallState(state) -> {
+                ringtonePlayer.startRinging(settingsRepository.settings.value)
+                CallNotificationHelper.showIncomingCallNotification(this, call)
+            }
+
+            state == Call.STATE_DISCONNECTED || state == Call.STATE_DISCONNECTING -> {
+                ringtonePlayer.stop()
+                CallNotificationHelper.cancelAllCallNotifications(this)
+            }
+
+            else -> {
+                ringtonePlayer.stop()
+                if (isIncomingCall(call, state) && state == Call.STATE_NEW) {
+                    CallNotificationHelper.showIncomingCallNotification(this, call)
+                } else {
+                    val label = when (state) {
+                        Call.STATE_ACTIVE -> "Ongoing call · Tap to open Callator"
+                        Call.STATE_HOLDING -> "Call on hold · Tap to open Callator"
+                        else -> "Calling... Tap to open Callator"
+                    }
+                    CallNotificationHelper.showOngoingCallNotification(this, call, label)
+                }
+            }
+        }
     }
 
     private fun isIncomingCall(call: Call, state: Int): Boolean {
