@@ -1,7 +1,11 @@
 package com.callator.telecom
 
+import android.app.KeyguardManager
 import android.content.Intent
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
 import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.InCallService
@@ -20,6 +24,8 @@ class CallatorInCallService : InCallService() {
         get() = (application as CallatorApplication).settingsRepository
 
     private lateinit var ringtonePlayer: CallRingtonePlayer
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingIncomingNotificationRunnable: Runnable? = null
 
     private val callCallback = object : Call.Callback() {
         override fun onStateChanged(call: Call, state: Int) {
@@ -40,6 +46,7 @@ class CallatorInCallService : InCallService() {
     }
 
     override fun onDestroy() {
+        cancelPendingIncomingNotification()
         ringtonePlayer.stop()
         CallNotificationHelper.cancelAllCallNotifications(this)
         callRepository.attachInCallService(null)
@@ -56,13 +63,18 @@ class CallatorInCallService : InCallService() {
             return
         }
 
-        syncCallAlerts(call, state)
+        val isIncomingRinging = CallRepository.isRingingCallState(state) ||
+            (isIncomingCall(call, state) && (state == Call.STATE_NEW))
 
-        runCatching {
-            val intent = Intent(this, InCallActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        if (isIncomingRinging) {
+            if (CallRepository.isRingingCallState(state)) {
+                ringtonePlayer.startRinging(settingsRepository.settings.value)
             }
-            startActivity(intent)
+            launchInCallActivity()
+            scheduleOrShowIncomingNotification(call)
+        } else {
+            syncCallAlerts(call, state)
+            launchInCallActivity()
         }
     }
 
@@ -73,29 +85,90 @@ class CallatorInCallService : InCallService() {
 
     override fun onCallRemoved(call: Call) {
         runCatching { call.unregisterCallback(callCallback) }
+        cancelPendingIncomingNotification()
         ringtonePlayer.stop()
         CallNotificationHelper.cancelAllCallNotifications(this)
         callRepository.onCallRemoved(call)
         super.onCallRemoved(call)
     }
 
+    private fun launchInCallActivity() {
+        runCatching {
+            val intent = Intent(this, InCallActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            startActivity(intent)
+        }
+    }
+
+    private fun scheduleOrShowIncomingNotification(call: Call) {
+        cancelPendingIncomingNotification()
+        if (CallNotificationHelper.isInCallUiVisible) {
+            CallNotificationHelper.cancelIncomingCallNotification(this)
+            return
+        }
+
+        val keyguardLocked = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+        val isInteractive = getSystemService(PowerManager::class.java)?.isInteractive != false
+
+        if (!shouldDeferIncomingHeadsUp(keyguardLocked = keyguardLocked, isInteractive = isInteractive)) {
+            CallNotificationHelper.showIncomingCallNotification(this, call)
+            return
+        }
+
+        // Wait briefly so direct InCallActivity launch doesn't flash a duplicate heads-up popup
+        // on top of the active call screen; post heads-up if background launch was suppressed.
+        val runnable = Runnable {
+            pendingIncomingNotificationRunnable = null
+            val latestState = CallRepository.callStateCompat(call)
+            val stillIncoming = CallRepository.isRingingCallState(latestState) ||
+                (isIncomingCall(call, latestState) && (latestState == Call.STATE_NEW))
+            if (CallNotificationHelper.shouldPostIncomingCallNotification(
+                    isInCallUiVisible = CallNotificationHelper.isInCallUiVisible,
+                    isRinging = stillIncoming,
+                )
+            ) {
+                CallNotificationHelper.showIncomingCallNotification(this, call)
+            }
+        }
+        pendingIncomingNotificationRunnable = runnable
+        mainHandler.postDelayed(runnable, INCOMING_HEADS_UP_FALLBACK_DELAY_MS)
+    }
+
+    private fun cancelPendingIncomingNotification() {
+        pendingIncomingNotificationRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingIncomingNotificationRunnable = null
+    }
+
     private fun syncCallAlerts(call: Call, state: Int) {
         when {
             CallRepository.isRingingCallState(state) -> {
                 ringtonePlayer.startRinging(settingsRepository.settings.value)
-                CallNotificationHelper.showIncomingCallNotification(this, call)
+                if (CallNotificationHelper.isInCallUiVisible) {
+                    cancelPendingIncomingNotification()
+                    CallNotificationHelper.cancelIncomingCallNotification(this)
+                } else if (pendingIncomingNotificationRunnable == null) {
+                    CallNotificationHelper.showIncomingCallNotification(this, call)
+                }
             }
 
-            state == Call.STATE_DISCONNECTED || state == Call.STATE_DISCONNECTING -> {
+            (state == Call.STATE_DISCONNECTED) || (state == Call.STATE_DISCONNECTING) -> {
+                cancelPendingIncomingNotification()
                 ringtonePlayer.stop()
                 CallNotificationHelper.cancelAllCallNotifications(this)
             }
 
             else -> {
                 ringtonePlayer.stop()
-                if (isIncomingCall(call, state) && state == Call.STATE_NEW) {
-                    CallNotificationHelper.showIncomingCallNotification(this, call)
+                if (isIncomingCall(call, state) && (state == Call.STATE_NEW)) {
+                    if (CallNotificationHelper.isInCallUiVisible) {
+                        cancelPendingIncomingNotification()
+                        CallNotificationHelper.cancelIncomingCallNotification(this)
+                    } else if (pendingIncomingNotificationRunnable == null) {
+                        CallNotificationHelper.showIncomingCallNotification(this, call)
+                    }
                 } else {
+                    cancelPendingIncomingNotification()
                     val label = when (state) {
                         Call.STATE_ACTIVE -> "Ongoing call · Tap to open Callator"
                         Call.STATE_HOLDING -> "Call on hold · Tap to open Callator"
@@ -108,9 +181,9 @@ class CallatorInCallService : InCallService() {
     }
 
     private fun isIncomingCall(call: Call, state: Int): Boolean {
-        if (CallRepository.isRingingCallState(state)) return true
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-            call.details?.callDirection == Call.Details.DIRECTION_INCOMING
+        return CallRepository.isRingingCallState(state) ||
+            ((Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) &&
+                (call.details?.callDirection == Call.Details.DIRECTION_INCOMING))
     }
 
     @Deprecated("Deprecated in API 34")
@@ -118,5 +191,16 @@ class CallatorInCallService : InCallService() {
         @Suppress("DEPRECATION")
         super.onCallAudioStateChanged(audioState)
         callRepository.onAudioStateChanged(audioState)
+    }
+
+    internal companion object {
+        private const val INCOMING_HEADS_UP_FALLBACK_DELAY_MS = 250L
+
+        internal fun shouldDeferIncomingHeadsUp(
+            keyguardLocked: Boolean,
+            isInteractive: Boolean,
+        ): Boolean {
+            return !keyguardLocked && isInteractive
+        }
     }
 }

@@ -39,7 +39,7 @@ data class ActiveCallState(
     val status: CallUiStatus,
     val connectedAtMillis: Long?,
     val isMuted: Boolean,
-    val isSpeakerOn: Boolean
+    val isSpeakerOn: Boolean,
 )
 
 data class RecentCallItem(
@@ -47,13 +47,13 @@ data class RecentCallItem(
     val name: String?,
     val type: Int,
     val timestampMillis: Long,
-    val durationSeconds: Long
+    val durationSeconds: Long,
 )
 
 class CallRepository(
     private val context: Context,
     private val callHistoryStore: CallHistoryStore,
-    private val translationController: CallTranslationController
+    private val translationController: CallTranslationController,
 ) {
 
     private val _activeCall = MutableStateFlow<ActiveCallState?>(null)
@@ -75,10 +75,10 @@ class CallRepository(
 
     fun onCallAdded(call: Call) {
         val existing = currentCall
-        if (existing != null && existing !== call) {
+        if ((existing != null) && (existing !== call)) {
             val existingState = callStateCompat(existing)
-            if (existingState != Call.STATE_DISCONNECTED &&
-                existingState != Call.STATE_DISCONNECTING
+            if ((existingState != Call.STATE_DISCONNECTED) &&
+                (existingState != Call.STATE_DISCONNECTING)
             ) {
                 // Keep tracking the primary call rather than hijacking or dropping it.
                 return
@@ -112,7 +112,7 @@ class CallRepository(
         if (call !== currentCall) return
         if (state == Call.STATE_RINGING) {
             currentDirection = CallDirection.INCOMING
-        } else if (state == Call.STATE_DIALING || state == Call.STATE_CONNECTING) {
+        } else if ((state == Call.STATE_DIALING) || (state == Call.STATE_CONNECTING)) {
             currentDirection = CallDirection.OUTGOING
         }
 
@@ -147,7 +147,7 @@ class CallRepository(
         hasSavedCurrentCall = true
         hasActivatedCurrentCall = false
 
-        val snapshot = translationController.finishCallAndSnapshot()
+        val (captions, recordingPath, intention) = translationController.finishCallAndSnapshot()
         CallTranslationService.stopAll(context)
 
         val active = _activeCall.value
@@ -158,15 +158,19 @@ class CallRepository(
             0L
         }
 
-        val savedCaptions = snapshot.captions
-            .filter { it.translatedEnglish.isNotBlank() || it.originalSpeech.isNotBlank() }
-            .map {
+        val savedCaptions = captions
+            .asSequence()
+            .filter { (_, translatedEnglish, originalSpeech) ->
+                translatedEnglish.isNotBlank() || originalSpeech.isNotBlank()
+            }
+            .map { (_, translatedEnglish, originalSpeech, _, timestampMillis) ->
                 SavedCaption(
-                    translatedEnglish = it.translatedEnglish.trim(),
-                    originalSpeech = it.originalSpeech.trim(),
-                    timestampMillis = it.timestampMillis
+                    translatedEnglish = translatedEnglish.trim(),
+                    originalSpeech = originalSpeech.trim(),
+                    timestampMillis = timestampMillis,
                 )
             }
+            .toList()
 
         callHistoryStore.saveRecord(
             SavedCallRecord(
@@ -176,9 +180,9 @@ class CallRepository(
                 startedAtMillis = startedAt,
                 durationSeconds = durationSec,
                 captions = savedCaptions,
-                recordingPath = snapshot.recordingPath,
-                intention = snapshot.intention
-            )
+                recordingPath = recordingPath,
+                intention = intention,
+            ),
         )
     }
 
@@ -188,7 +192,7 @@ class CallRepository(
         isSpeakerOn = (audioState.route and CallAudioState.ROUTE_SPEAKER) != 0
         _activeCall.value = _activeCall.value?.copy(
             isMuted = isMuted,
-            isSpeakerOn = isSpeakerOn
+            isSpeakerOn = isSpeakerOn,
         )
     }
 
@@ -203,6 +207,20 @@ class CallRepository(
             call.reject(false, null)
         } else {
             call.disconnect()
+        }
+    }
+
+    fun syncIncomingNotificationIfRinging(context: Context) {
+        val call = currentCall ?: return
+        val state = callStateCompat(call)
+        val isRinging = isRingingCallState(state) ||
+            ((state == Call.STATE_NEW) && (resolveDirection(call, state) == CallDirection.INCOMING))
+        if (CallNotificationHelper.shouldPostIncomingCallNotification(
+                isInCallUiVisible = CallNotificationHelper.isInCallUiVisible,
+                isRinging = isRinging,
+            )
+        ) {
+            CallNotificationHelper.showIncomingCallNotification(context, call)
         }
     }
 
@@ -234,7 +252,7 @@ class CallRepository(
         if (trimmed.isEmpty()) return
         val hasPermission = ContextCompat.checkSelfPermission(
             context,
-            Manifest.permission.CALL_PHONE
+            Manifest.permission.CALL_PHONE,
         ) == PackageManager.PERMISSION_GRANTED
         if (!hasPermission) return
 
@@ -247,7 +265,7 @@ class CallRepository(
     fun loadRecentCalls(limit: Int = 40): List<RecentCallItem> {
         val hasPermission = ContextCompat.checkSelfPermission(
             context,
-            Manifest.permission.READ_CALL_LOG
+            Manifest.permission.READ_CALL_LOG,
         ) == PackageManager.PERMISSION_GRANTED
         if (!hasPermission) return emptyList()
 
@@ -257,7 +275,7 @@ class CallRepository(
             CallLog.Calls.CACHED_NAME,
             CallLog.Calls.TYPE,
             CallLog.Calls.DATE,
-            CallLog.Calls.DURATION
+            CallLog.Calls.DURATION,
         )
 
         context.contentResolver.query(
@@ -265,7 +283,7 @@ class CallRepository(
             projection,
             null,
             null,
-            "${CallLog.Calls.DATE} DESC"
+            "${CallLog.Calls.DATE} DESC",
         )?.use { cursor ->
             val numberIdx = cursor.getColumnIndex(CallLog.Calls.NUMBER)
             val nameIdx = cursor.getColumnIndex(CallLog.Calls.CACHED_NAME)
@@ -273,7 +291,7 @@ class CallRepository(
             val dateIdx = cursor.getColumnIndex(CallLog.Calls.DATE)
             val durationIdx = cursor.getColumnIndex(CallLog.Calls.DURATION)
 
-            while (cursor.moveToNext() && results.size < limit) {
+            while (cursor.moveToNext() && (results.size < limit)) {
                 val number = if (numberIdx >= 0) cursor.getString(numberIdx).orEmpty() else ""
                 if (number.isBlank()) continue
                 results.add(
@@ -282,8 +300,8 @@ class CallRepository(
                         name = if (nameIdx >= 0) cursor.getString(nameIdx) else null,
                         type = if (typeIdx >= 0) cursor.getInt(typeIdx) else CallLog.Calls.INCOMING_TYPE,
                         timestampMillis = if (dateIdx >= 0) cursor.getLong(dateIdx) else 0L,
-                        durationSeconds = if (durationIdx >= 0) cursor.getLong(durationIdx) else 0L
-                    )
+                        durationSeconds = if (durationIdx >= 0) cursor.getLong(durationIdx) else 0L,
+                    ),
                 )
             }
         }
@@ -317,20 +335,20 @@ class CallRepository(
             status = status,
             connectedAtMillis = connectedAt,
             isMuted = isMuted,
-            isSpeakerOn = isSpeakerOn
+            isSpeakerOn = isSpeakerOn,
         )
     }
 
     private fun lookupContactName(phoneNumber: String): String? {
         val hasContacts = ContextCompat.checkSelfPermission(
             context,
-            Manifest.permission.READ_CONTACTS
+            Manifest.permission.READ_CONTACTS,
         ) == PackageManager.PERMISSION_GRANTED
-        if (!hasContacts || phoneNumber == "Unknown") return null
+        if (!hasContacts || (phoneNumber == "Unknown")) return null
 
         val uri = Uri.withAppendedPath(
             ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
-            Uri.encode(phoneNumber)
+            Uri.encode(phoneNumber),
         )
         return try {
             context.contentResolver.query(
@@ -338,7 +356,7 @@ class CallRepository(
                 arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME),
                 null,
                 null,
-                null
+                null,
             )?.use { cursor ->
                 if (cursor.moveToFirst()) cursor.getString(0) else null
             }
@@ -349,15 +367,18 @@ class CallRepository(
 
     private fun resolveDirection(call: Call, state: Int): CallDirection {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            when (call.details?.callDirection) {
-                Call.Details.DIRECTION_INCOMING -> return CallDirection.INCOMING
-                Call.Details.DIRECTION_OUTGOING -> return CallDirection.OUTGOING
+            call.details?.callDirection?.let { direction ->
+                when (direction) {
+                    Call.Details.DIRECTION_INCOMING -> return CallDirection.INCOMING
+                    Call.Details.DIRECTION_OUTGOING -> return CallDirection.OUTGOING
+                    Call.Details.DIRECTION_UNKNOWN -> Unit
+                }
             }
         }
         if (isRingingCallState(state)) {
             return CallDirection.INCOMING
         }
-        if (state == Call.STATE_DIALING || state == Call.STATE_CONNECTING) {
+        if ((state == Call.STATE_DIALING) || (state == Call.STATE_CONNECTING)) {
             return CallDirection.OUTGOING
         }
         return currentDirection
@@ -374,21 +395,21 @@ class CallRepository(
         }
 
         internal fun isRingingCallState(state: Int): Boolean {
-            return state == Call.STATE_RINGING ||
-                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && state == Call.STATE_SIMULATED_RINGING)
+            return (state == Call.STATE_RINGING) ||
+                ((Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) && (state == Call.STATE_SIMULATED_RINGING))
         }
 
         internal fun shouldActivateOnState(state: Int, alreadyActivated: Boolean): Boolean {
-            return state == Call.STATE_ACTIVE && !alreadyActivated
+            return (state == Call.STATE_ACTIVE) && !alreadyActivated
         }
 
         internal fun mapCallUiStatus(state: Int, direction: CallDirection): CallUiStatus {
             return when {
                 isRingingCallState(state) -> CallUiStatus.RINGING
-                state == Call.STATE_DIALING || state == Call.STATE_CONNECTING -> CallUiStatus.DIALING
+                (state == Call.STATE_DIALING) || (state == Call.STATE_CONNECTING) -> CallUiStatus.DIALING
                 state == Call.STATE_ACTIVE -> CallUiStatus.ACTIVE
                 state == Call.STATE_HOLDING -> CallUiStatus.HOLDING
-                state == Call.STATE_DISCONNECTED || state == Call.STATE_DISCONNECTING ->
+                (state == Call.STATE_DISCONNECTED) || (state == Call.STATE_DISCONNECTING) ->
                     CallUiStatus.DISCONNECTED
                 direction == CallDirection.INCOMING -> CallUiStatus.RINGING
                 else -> CallUiStatus.DIALING
