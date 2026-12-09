@@ -99,9 +99,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.callator.CallatorApplication
+import com.callator.data.AiSuggestionEngine
 import com.callator.data.ContactItem
+import com.callator.data.LiveTranslationEngine
 import com.callator.data.MyProfileInfo
 import com.callator.data.RingtoneMode
+import com.callator.network.Gemma4ModelStatus
 import com.callator.network.OnDeviceAiStatus
 import com.callator.network.OnDeviceLocalStatus
 import com.callator.telecom.CallRingtonePlayer
@@ -187,6 +190,7 @@ private fun DialerMainScreen(
     val intentionState by app.callIntentionRepository.state.collectAsState()
     val onDeviceStatus by app.onDeviceSuggestionClient.status.collectAsState()
     val onDeviceLocalStatus by app.onDeviceTranslationManager.status.collectAsState()
+    val gemma4Status by app.gemma4AudioModelManager.status.collectAsState()
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var mainDestination by rememberSaveable { mutableStateOf(MainDestination.Tabs) }
@@ -259,10 +263,21 @@ private fun DialerMainScreen(
         }
     }
 
-    LaunchedEffect(mainDestination) {
+    LaunchedEffect(mainDestination, shizukuStatus) {
         if (mainDestination == MainDestination.Settings) {
             app.onDeviceSuggestionClient.refreshStatusAsync()
             app.onDeviceTranslationManager.refreshStatusAsync()
+            app.gemma4AudioModelManager.refreshStatusAsync(force = true)
+        }
+    }
+
+    val gemma4FilePickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            app.gemma4AudioModelManager.importFromUriAsync(uri) {
+                app.settingsRepository.autoSelectGemma4OnceIfNeeded()
+            }
         }
     }
 
@@ -567,11 +582,17 @@ private fun DialerMainScreen(
                                 }
                                 Spacer(modifier = Modifier.weight(1f))
 
+                                val usesGemma4 =
+                                    (settings.translationEngine == LiveTranslationEngine.ON_DEVICE_GEMMA4_AUDIO) ||
+                                        (settings.aiSuggestionsEnabled && (settings.aiSuggestionEngine == AiSuggestionEngine.GEMMA4))
+
                                 SetupStatusIndicator(
                                     isDefaultDialer = isDefaultDialer,
                                     shizukuStatus = shizukuStatus,
                                     hasAllPermissions = hasAllPermissions,
                                     onDeviceLocalStatus = onDeviceLocalStatus,
+                                    usesGemma4 = usesGemma4,
+                                    gemma4Status = gemma4Status,
                                     onRequestDefaultDialer = {
                                         DefaultDialerHelper.createRequestDefaultDialerIntent(context)?.let {
                                             defaultDialerLauncher.launch(it)
@@ -591,6 +612,13 @@ private fun DialerMainScreen(
                                             app.onDeviceTranslationManager.prepareModelsAsync()
                                         } else {
                                             app.onDeviceTranslationManager.refreshStatusAsync(force = true)
+                                        }
+                                    },
+                                    onPrepareGemma4 = {
+                                        if (app.gemma4AudioModelManager.isModelAvailableOnDisk()) {
+                                            app.gemma4AudioModelManager.ensureInitializedAsync(preferGpu = true)
+                                        } else {
+                                            app.gemma4AudioModelManager.refreshStatusAsync(force = true)
                                         }
                                     },
                                 )
@@ -890,6 +918,7 @@ private fun DialerMainScreen(
                             settings = settings,
                             onDeviceStatus = onDeviceStatus,
                             onDeviceLocalStatus = onDeviceLocalStatus,
+                            gemma4Status = gemma4Status,
                             isRingtonePreviewPlaying = isRingtonePreviewPlaying,
                             onNavigate = { settingsPage = it },
                             onSelectTranslationEngine = app.translationController::setTranslationEngine,
@@ -901,6 +930,27 @@ private fun DialerMainScreen(
                                 } else {
                                     app.onDeviceTranslationManager.refreshStatusAsync(force = true)
                                 }
+                            },
+                            onImportGemma4FromEdgeGallery = {
+                                app.gemma4AudioModelManager.importFromEdgeGalleryAsync {
+                                    app.settingsRepository.autoSelectGemma4OnceIfNeeded()
+                                }
+                            },
+                            onPickGemma4File = {
+                                gemma4FilePickerLauncher.launch(arrayOf("*/*"))
+                            },
+                            onDownloadGemma4 = {
+                                app.gemma4AudioModelManager.downloadModelAsync {
+                                    app.settingsRepository.autoSelectGemma4OnceIfNeeded()
+                                }
+                            },
+                            onWarmupGemma4 = {
+                                app.gemma4AudioModelManager.ensureInitializedAsync(preferGpu = true)
+                            },
+                            onUnloadGemma4 = app.gemma4AudioModelManager::unloadEngine,
+                            onCancelGemma4Transfer = app.gemma4AudioModelManager::cancelTransfer,
+                            onDeleteGemma4 = {
+                                app.gemma4AudioModelManager.deleteModel()
                             },
                             onSelectRingtoneMode = { mode ->
                                 ringtonePreviewPlayer.stop()

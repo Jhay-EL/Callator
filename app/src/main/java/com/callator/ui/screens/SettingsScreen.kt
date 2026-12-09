@@ -29,8 +29,11 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Assistant
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Memory
@@ -71,6 +74,7 @@ import com.callator.data.AppSettings
 import com.callator.data.CallAudioSourceOption
 import com.callator.data.LiveTranslationEngine
 import com.callator.data.RingtoneMode
+import com.callator.network.Gemma4ModelStatus
 import com.callator.network.OnDeviceAiStatus
 import com.callator.network.OnDeviceLocalStatus
 
@@ -103,12 +107,20 @@ fun SettingsScreen(
     settings: AppSettings,
     onDeviceStatus: OnDeviceAiStatus,
     onDeviceLocalStatus: OnDeviceLocalStatus,
+    gemma4Status: Gemma4ModelStatus,
     isRingtonePreviewPlaying: Boolean,
     onNavigate: (SettingsPage) -> Unit,
     onSelectTranslationEngine: (LiveTranslationEngine) -> Unit,
     onToggleUseAiNotesForTranslation: (Boolean) -> Unit,
     onToggleLocalTtsPlayback: (Boolean) -> Unit,
     onPrepareOnDeviceLocalTranslation: () -> Unit,
+    onImportGemma4FromEdgeGallery: () -> Unit,
+    onPickGemma4File: () -> Unit,
+    onDownloadGemma4: () -> Unit,
+    onWarmupGemma4: () -> Unit,
+    onUnloadGemma4: () -> Unit,
+    onCancelGemma4Transfer: () -> Unit,
+    onDeleteGemma4: () -> Unit,
     onSelectRingtoneMode: (RingtoneMode) -> Unit,
     onPickCustomRingtone: () -> Unit,
     onToggleRingtonePreview: () -> Unit,
@@ -155,10 +167,18 @@ fun SettingsScreen(
             SettingsPage.Translation -> TranslationSubPage(
                 settings = settings,
                 onDeviceLocalStatus = onDeviceLocalStatus,
+                gemma4Status = gemma4Status,
                 onSelectTranslationEngine = onSelectTranslationEngine,
                 onToggleUseAiNotesForTranslation = onToggleUseAiNotesForTranslation,
                 onToggleLocalTtsPlayback = onToggleLocalTtsPlayback,
                 onPrepareOnDeviceLocalTranslation = onPrepareOnDeviceLocalTranslation,
+                onImportGemma4FromEdgeGallery = onImportGemma4FromEdgeGallery,
+                onPickGemma4File = onPickGemma4File,
+                onDownloadGemma4 = onDownloadGemma4,
+                onWarmupGemma4 = onWarmupGemma4,
+                onUnloadGemma4 = onUnloadGemma4,
+                onCancelGemma4Transfer = onCancelGemma4Transfer,
+                onDeleteGemma4 = onDeleteGemma4,
             )
 
             SettingsPage.Ringtone -> RingtoneSubPage(
@@ -174,6 +194,7 @@ fun SettingsScreen(
             SettingsPage.AiSuggestions -> AiSuggestionsSubPage(
                 settings = settings,
                 onDeviceStatus = onDeviceStatus,
+                gemma4Status = gemma4Status,
                 onToggleAiSuggestions = onToggleAiSuggestions,
                 onSelectAiSuggestionLanguage = onSelectAiSuggestionLanguage,
                 onSelectAiSuggestionTone = onSelectAiSuggestionTone,
@@ -304,10 +325,18 @@ private fun SettingsRootPage(
 private fun TranslationSubPage(
     settings: AppSettings,
     onDeviceLocalStatus: OnDeviceLocalStatus,
+    gemma4Status: Gemma4ModelStatus,
     onSelectTranslationEngine: (LiveTranslationEngine) -> Unit,
     onToggleUseAiNotesForTranslation: (Boolean) -> Unit,
     onToggleLocalTtsPlayback: (Boolean) -> Unit,
     onPrepareOnDeviceLocalTranslation: () -> Unit,
+    onImportGemma4FromEdgeGallery: () -> Unit,
+    onPickGemma4File: () -> Unit,
+    onDownloadGemma4: () -> Unit,
+    onWarmupGemma4: () -> Unit,
+    onUnloadGemma4: () -> Unit,
+    onCancelGemma4Transfer: () -> Unit,
+    onDeleteGemma4: () -> Unit,
 ) {
     val engines = LiveTranslationEngine.entries
 
@@ -354,10 +383,28 @@ private fun TranslationSubPage(
                             "Provides optional AI Notes grounding if translation falls back to Gemini Nano. AI Notes always feed AI Reply Suggestions."
                         LiveTranslationEngine.ON_DEVICE_CONTEXT_NANO ->
                             "Always enabled automatically when Nano Context Translation is selected."
+                        LiveTranslationEngine.ON_DEVICE_GEMMA4_AUDIO ->
+                            "Feeds AI Notes names & terminology into Gemma 4 E2B audio transcription + translation prompts."
                     },
                     checked = settings.useAiNotesForTranslation ||
                         (settings.translationEngine == LiveTranslationEngine.ON_DEVICE_CONTEXT_NANO),
                     onCheckedChange = onToggleUseAiNotesForTranslation,
+                )
+            }
+        }
+
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                SettingsSectionHeader("Gemma 4 E2B Audio (~2.59 GB)")
+                Gemma4AudioModelCard(
+                    status = gemma4Status,
+                    onImportEdgeGallery = onImportGemma4FromEdgeGallery,
+                    onPickFile = onPickGemma4File,
+                    onDownload = onDownloadGemma4,
+                    onWarmup = onWarmupGemma4,
+                    onUnload = onUnloadGemma4,
+                    onCancelTransfer = onCancelGemma4Transfer,
+                    onDelete = onDeleteGemma4,
                 )
             }
         }
@@ -369,6 +416,236 @@ private fun TranslationSubPage(
                     status = onDeviceLocalStatus,
                     onAction = onPrepareOnDeviceLocalTranslation,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Gemma4AudioModelCard(
+    status: Gemma4ModelStatus,
+    onImportEdgeGallery: () -> Unit,
+    onPickFile: () -> Unit,
+    onDownload: () -> Unit,
+    onWarmup: () -> Unit,
+    onUnload: () -> Unit,
+    onCancelTransfer: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val isReady = (status is Gemma4ModelStatus.ReadyOnDisk) || (status is Gemma4ModelStatus.WarmReady)
+    val isError = status is Gemma4ModelStatus.Error
+    val edgeCandidate = when (status) {
+        is Gemma4ModelStatus.NotDownloaded -> status.edgeGalleryCandidate
+        is Gemma4ModelStatus.Error -> status.edgeGalleryCandidate
+        else -> null
+    }
+
+    val statusText = when (status) {
+        Gemma4ModelStatus.Checking -> "Checking local Gemma 4 E2B storage..."
+        is Gemma4ModelStatus.NotDownloaded -> if (status.edgeGalleryCandidate != null) {
+            val sizeMb = status.edgeGalleryCandidate.sizeBytes / (1024f * 1024f)
+            "Found in Edge Gallery (%.0f MB). Ready to import via Shizuku.".format(sizeMb)
+        } else {
+            "Not installed. Import from Edge Gallery, pick a .litertlm file, or download (~2.59 GB)."
+        }
+        is Gemma4ModelStatus.Transferring -> {
+            val total = status.totalBytes
+            val dlMb = status.transferredBytes / (1024f * 1024f)
+            if ((total != null) && (total > 0L)) {
+                val totalMb = total / (1024f * 1024f)
+                "%s (%.0f / %.0f MB)".format(status.summary, dlMb, totalMb)
+            } else {
+                "%s (%.0f MB)".format(status.summary, dlMb)
+            }
+        }
+        is Gemma4ModelStatus.ReadyOnDisk -> {
+            val sizeMb = status.modelSizeBytes / (1024f * 1024f)
+            "Installed (%.0f MB). Auto-initializes when a call rings.".format(sizeMb)
+        }
+        is Gemma4ModelStatus.Initializing -> "Initializing Gemma 4 E2B on hardware..."
+        is Gemma4ModelStatus.WarmReady -> {
+            val sizeMb = status.modelSizeBytes / (1024f * 1024f)
+            "Warm & Ready (${status.backendLabel} · %.0f MB)".format(sizeMb)
+        }
+        is Gemma4ModelStatus.Error -> status.message
+    }
+
+    val progressFraction = if (status is Gemma4ModelStatus.Transferring) {
+        val total = status.totalBytes
+        if ((total != null) && (total > 0L)) {
+            (status.transferredBytes.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+        } else {
+            null
+        }
+    } else {
+        null
+    }
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(26.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.AutoAwesome,
+                    contentDescription = null,
+                    tint = if (isReady) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.size(22.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Gemma 4 E2B Multimodal (.litertlm)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isError) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+            }
+
+            if ((status is Gemma4ModelStatus.Transferring) || (status is Gemma4ModelStatus.Initializing)) {
+                if (progressFraction != null) {
+                    LinearProgressIndicator(
+                        progress = { progressFraction },
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                when (status) {
+                    is Gemma4ModelStatus.NotDownloaded,
+                    is Gemma4ModelStatus.Error,
+                    -> {
+                        if (edgeCandidate != null) {
+                            FilledTonalButton(
+                                onClick = onImportEdgeGallery,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Edge Gallery", style = MaterialTheme.typography.labelMedium)
+                            }
+                        } else {
+                            FilledTonalButton(
+                                onClick = onDownload,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Download", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                        FilledTonalButton(
+                            onClick = onPickFile,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Pick File", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+
+                    is Gemma4ModelStatus.Transferring -> {
+                        FilledTonalButton(
+                            onClick = onCancelTransfer,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Cancel", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+
+                    is Gemma4ModelStatus.ReadyOnDisk -> {
+                        FilledTonalButton(
+                            onClick = onWarmup,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Pre-Load", style = MaterialTheme.typography.labelMedium)
+                        }
+                        FilledTonalButton(
+                            onClick = onDelete,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Delete", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+
+                    is Gemma4ModelStatus.WarmReady -> {
+                        FilledTonalButton(
+                            onClick = onUnload,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Unload", style = MaterialTheme.typography.labelMedium)
+                        }
+                        FilledTonalButton(
+                            onClick = onDelete,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Delete", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+
+                    Gemma4ModelStatus.Checking,
+                    is Gemma4ModelStatus.Initializing,
+                    -> Unit
+                }
             }
         }
     }
@@ -555,6 +832,7 @@ private fun RingtoneSubPage(
 private fun AiSuggestionsSubPage(
     settings: AppSettings,
     onDeviceStatus: OnDeviceAiStatus,
+    gemma4Status: Gemma4ModelStatus,
     onToggleAiSuggestions: (Boolean) -> Unit,
     onSelectAiSuggestionLanguage: (AiSuggestionLanguage) -> Unit,
     onSelectAiSuggestionTone: (AiSuggestionTone) -> Unit,
@@ -648,9 +926,25 @@ private fun AiSuggestionsSubPage(
             OneUiSettingsGroup("Reply Engine") {
                 engines.forEachIndexed { index, engine ->
                     if (index > 0) OneUiSettingsDivider()
+                    val subtitle = if (engine == AiSuggestionEngine.GEMMA4) {
+                        when (gemma4Status) {
+                            is Gemma4ModelStatus.WarmReady ->
+                                "${engine.description} Ready (${gemma4Status.backendLabel})."
+                            is Gemma4ModelStatus.ReadyOnDisk ->
+                                "${engine.description} Downloaded on device."
+                            is Gemma4ModelStatus.Initializing ->
+                                "${engine.description} Initializing..."
+                            is Gemma4ModelStatus.Transferring ->
+                                "${engine.description} Preparing model..."
+                            else ->
+                                "${engine.description} Prepare model under Live Translation -> Gemma 4 Audio Model."
+                        }
+                    } else {
+                        engine.description
+                    }
                     SettingsRadioRow(
                         title = engine.shortLabel,
-                        subtitle = engine.description,
+                        subtitle = subtitle,
                         selected = settings.aiSuggestionEngine == engine,
                         enabled = settings.aiSuggestionsEnabled,
                     ) { onSelectAiSuggestionEngine(engine) }

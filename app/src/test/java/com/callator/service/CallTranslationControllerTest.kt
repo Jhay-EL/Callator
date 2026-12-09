@@ -12,6 +12,9 @@ import com.callator.data.CallDirection
 import com.callator.data.CallIntentionRepository
 import com.callator.data.LiveTranslationEngine
 import com.callator.data.SettingsRepository
+import com.callator.network.Gemma4AudioModelManager
+import com.callator.network.Gemma4ConversationHandle
+import com.callator.network.Gemma4EngineHandle
 import com.callator.network.OnDeviceReplySuggestionClient
 import com.callator.network.OnDeviceTranslationManager
 import com.callator.network.ReplySuggestion
@@ -36,6 +39,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.lang.reflect.Proxy
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.milliseconds
 
 class CallTranslationControllerTest {
 
@@ -407,6 +411,74 @@ class CallTranslationControllerTest {
         assertNull(controller.uiState.value.audioWarning)
     }
 
+    @Test
+    fun gemma4InitializesAutomaticallyOnIncomingRingBeforeAnswer() = runBlocking {
+        val context = createTestContext(tempFolder.root)
+        val modelDir = File(tempFolder.root, Gemma4AudioModelManager.MODELS_DIR).apply { mkdirs() }
+        File(modelDir, Gemma4AudioModelManager.MODEL_FILENAME).writeBytes(ByteArray(16) { 7 })
+
+        val initCalls = AtomicInteger(0)
+        val engineClosed = AtomicInteger(0)
+        val gemma4Manager = Gemma4AudioModelManager(
+            context = context,
+            shizukuAudioBridge = null,
+            idleReleaseDelay = 80.milliseconds,
+            minValidModelBytes = 4L,
+            engineFactory = { _, _, _ ->
+                initCalls.incrementAndGet()
+                object : Gemma4EngineHandle {
+                    private var alive = true
+                    override val backendLabel: String = "FakeGPU"
+                    override val isInitialized: Boolean get() = alive
+                    override fun createConversation(systemInstruction: String): Gemma4ConversationHandle =
+                        throw UnsupportedOperationException()
+                    override fun close() {
+                        alive = false
+                        engineClosed.incrementAndGet()
+                    }
+                }
+            },
+        )
+        val settingsRepo = SettingsRepository(context).apply {
+            setTranslationEngine(LiveTranslationEngine.ON_DEVICE_GEMMA4_AUDIO)
+        }
+        val aiContextRepo = AiContextRepository(File(tempFolder.root, "ai_context/profiles.json"))
+        val suggestionClient = OnDeviceReplySuggestionClient()
+        val controller = CallTranslationController(
+            context = context,
+            settingsRepository = settingsRepo,
+            aiContextRepository = aiContextRepo,
+            shizukuAudioBridge = null,
+            onDeviceSuggestionClient = suggestionClient,
+            onDeviceTranslationManager = OnDeviceTranslationManager(suggestionClient),
+            gemma4AudioModelManager = gemma4Manager,
+        )
+
+        // Trigger incoming call (ringing — before answer / onCallActivated)
+        controller.startNewCallSession(CallDirection.INCOMING)
+
+        val warmDeadline = System.currentTimeMillis() + 3000L
+        while (!gemma4Manager.isEngineWarm() && (System.currentTimeMillis() < warmDeadline)) {
+            delay(15)
+        }
+        assertEquals(1, initCalls.get())
+        assertTrue("Expected Gemma 4 engine warm before user answers", gemma4Manager.isEngineWarm())
+
+        // Answering reuses already-initialized engine without re-loading
+        controller.onCallActivated(CallDirection.INCOMING)
+        delay(40)
+        assertEquals(1, initCalls.get())
+
+        // Ending call keeps engine warm briefly then closes on idle timeout
+        controller.finishCallAndSnapshot()
+        assertTrue(gemma4Manager.isEngineWarm())
+        val closeDeadline = System.currentTimeMillis() + 2000L
+        while ((engineClosed.get() == 0) && (System.currentTimeMillis() < closeDeadline)) {
+            delay(15)
+        }
+        assertEquals(1, engineClosed.get())
+    }
+
     private fun createTestContext(rootDir: File): Context {
         val map = HashMap<String, Any?>()
         val editor = object : SharedPreferences.Editor {
@@ -461,6 +533,7 @@ class CallTranslationControllerTest {
         }
         return object : ContextWrapper(null) {
             override fun getFilesDir(): File = rootDir
+            override fun getCacheDir(): File = File(rootDir, "cache")
             override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = prefs
         }
     }

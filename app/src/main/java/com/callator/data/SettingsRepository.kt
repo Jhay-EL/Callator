@@ -19,6 +19,10 @@ enum class LiveTranslationEngine(
         shortLabel = "On-Device Context (Nano)",
         description = "Streaming Italian speech + Gemini Nano context translation on AICore (uses AI Notes for names & terms).",
     ),
+    ON_DEVICE_GEMMA4_AUDIO(
+        shortLabel = "Gemma 4 E2B Audio (Multimodal)",
+        description = "Single-model audio transcription + IT→EN translation on GPU/CPU (~2.59 GB). Auto-initializes when ringing.",
+    ),
 }
 
 enum class RingtoneMode(
@@ -107,6 +111,10 @@ enum class AiSuggestionEngine(
     NANO_FULL(
         shortLabel = "Nano Full Quality",
         description = "Uses the full Gemini Nano AICore model for richer phrasing.",
+    ),
+    GEMMA4(
+        shortLabel = "Gemma 4 E2B (On-Device)",
+        description = "Uses your local Gemma-4-E2B model for replies, falling back to Nano if unavailable.",
     ),
 }
 
@@ -265,6 +273,13 @@ class SettingsRepository(context: Context) {
         _settings.value = _settings.value.copy(localTtsPlaybackEnabled = enabled)
     }
 
+    fun autoSelectGemma4OnceIfNeeded() {
+        if (!prefs.getBoolean(KEY_GEMMA4_AUTO_SELECTED, false)) {
+            prefs.edit { putBoolean(KEY_GEMMA4_AUTO_SELECTED, true) }
+            setTranslationEngine(LiveTranslationEngine.ON_DEVICE_GEMMA4_AUDIO)
+        }
+    }
+
     private companion object {
         const val KEY_TRANSLATION_ENGINE = "translation_engine"
         const val KEY_USE_AI_NOTES_FOR_TRANSLATION = "use_ai_notes_for_translation"
@@ -281,5 +296,6 @@ class SettingsRepository(context: Context) {
         const val KEY_AI_SUGGESTION_TONE = "ai_suggestion_tone"
         const val KEY_AI_SUGGESTION_ENGINE = "ai_suggestion_engine"
         const val KEY_LOCAL_TTS_PLAYBACK_ENABLED = "local_tts_playback_enabled"
+        const val KEY_GEMMA4_AUTO_SELECTED = "gemma4_auto_selected"
     }
 }
