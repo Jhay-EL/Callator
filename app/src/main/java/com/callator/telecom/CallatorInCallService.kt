@@ -8,6 +8,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.telecom.Call
 import android.telecom.CallAudioState
+import android.telecom.CallEndpoint
 import android.telecom.InCallService
 import com.callator.CallatorApplication
 import com.callator.ui.InCallActivity
@@ -36,6 +37,14 @@ class CallatorInCallService : InCallService() {
         override fun onDetailsChanged(call: Call, details: Call.Details) {
             callRepository.onCallDetailsChanged(call)
             syncCallAlerts(call, CallRepository.callStateCompat(call))
+        }
+
+        override fun onChildrenChanged(call: Call, children: MutableList<Call>) {
+            callRepository.onCallDetailsChanged(call)
+        }
+
+        override fun onConferenceableCallsChanged(call: Call, conferenceableCalls: MutableList<Call>) {
+            callRepository.onCallDetailsChanged(call)
         }
     }
 
@@ -169,12 +178,10 @@ class CallatorInCallService : InCallService() {
                     }
                 } else {
                     cancelPendingIncomingNotification()
-                    val label = when (state) {
-                        Call.STATE_ACTIVE -> "Ongoing call · Tap to open Callator"
-                        Call.STATE_HOLDING -> "Call on hold · Tap to open Callator"
-                        else -> "Calling... Tap to open Callator"
-                    }
-                    CallNotificationHelper.showOngoingCallNotification(this, call, label)
+                    CallNotificationHelper.syncOngoingCallNotification(
+                        this,
+                        callRepository.activeCall.value,
+                    )
                 }
             }
         }
@@ -191,6 +198,21 @@ class CallatorInCallService : InCallService() {
         @Suppress("DEPRECATION")
         super.onCallAudioStateChanged(audioState)
         callRepository.onAudioStateChanged(audioState)
+    }
+
+    override fun onMuteStateChanged(isMuted: Boolean) {
+        super.onMuteStateChanged(isMuted)
+        callRepository.onMuteStateChanged(isMuted)
+    }
+
+    override fun onCallEndpointChanged(callEndpoint: CallEndpoint) {
+        super.onCallEndpointChanged(callEndpoint)
+        callRepository.onCallEndpointChanged(callEndpoint)
+    }
+
+    override fun onAvailableCallEndpointsChanged(availableEndpoints: List<CallEndpoint>) {
+        super.onAvailableCallEndpointsChanged(availableEndpoints)
+        callRepository.onAvailableCallEndpointsChanged(availableEndpoints)
     }
 
     internal companion object {

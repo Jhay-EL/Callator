@@ -46,4 +46,32 @@ class CallRepositoryTest {
         assertTrue(CallRepository.shouldActivateOnState(Call.STATE_ACTIVE, alreadyActivated = false))
         assertFalse(CallRepository.shouldActivateOnState(Call.STATE_ACTIVE, alreadyActivated = true))
     }
+
+    @Test
+    fun `canHoldFromCapabilities detects hold capability bits`() {
+        assertFalse(CallRepository.canHoldFromCapabilities(0))
+        assertTrue(CallRepository.canHoldFromCapabilities(Call.Details.CAPABILITY_HOLD))
+        assertTrue(CallRepository.canHoldFromCapabilities(Call.Details.CAPABILITY_SUPPORT_HOLD))
+    }
+
+    @Test
+    fun `STATE_HOLDING maps to HOLDING status and ActiveCallState defaults stay clean`() {
+        assertEquals(
+            CallUiStatus.HOLDING,
+            CallRepository.mapCallUiStatus(Call.STATE_HOLDING, CallDirection.OUTGOING),
+        )
+        val state = ActiveCallState(
+            phoneNumber = "0277361",
+            callerName = null,
+            status = CallUiStatus.ACTIVE,
+            connectedAtMillis = 1_000L,
+            isMuted = false,
+            isSpeakerOn = false,
+        )
+        assertFalse(state.isBluetoothAvailable)
+        assertFalse(state.isBluetoothOn)
+        assertFalse(state.isKnownContact)
+        assertFalse(state.isOnHold)
+        assertFalse(state.canMergeCalls)
+    }
 }
