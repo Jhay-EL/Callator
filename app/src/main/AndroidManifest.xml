@@ -34,6 +34,10 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Callator">
 
+        <uses-native-library
+            android:name="libOpenCL.so"
+            android:required="false" />
+
         <activity
             android:name=".ui.MainActivity"
             android:exported="true"
@@ -86,6 +90,11 @@
         <receiver
             android:name=".telecom.CallActionReceiver"
             android:exported="false" />
+
+        <service
+            android:name=".telecom.OngoingCallService"
+            android:exported="false"
+            android:foregroundServiceType="phoneCall" />
 
         <service
             android:name=".service.CallTranslationService"

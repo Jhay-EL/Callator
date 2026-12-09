@@ -1,5 +1,6 @@
 package com.callator.telecom
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -63,6 +64,44 @@ class CallNotificationPolicyTest {
                 keyguardLocked = true,
                 isInteractive = false
             )
+        )
+    }
+
+    @Test
+    fun `ongoing notification is active for dialing active and holding calls only`() {
+        assertTrue(CallNotificationHelper.shouldPostOngoingCallNotification(CallUiStatus.DIALING))
+        assertTrue(CallNotificationHelper.shouldPostOngoingCallNotification(CallUiStatus.ACTIVE))
+        assertTrue(CallNotificationHelper.shouldPostOngoingCallNotification(CallUiStatus.HOLDING))
+        assertFalse(CallNotificationHelper.shouldPostOngoingCallNotification(CallUiStatus.RINGING))
+        assertFalse(CallNotificationHelper.shouldPostOngoingCallNotification(CallUiStatus.DISCONNECTED))
+        assertFalse(CallNotificationHelper.shouldPostOngoingCallNotification(null))
+    }
+
+    @Test
+    fun `ongoing notification snapshot and status subtitle reflect audio states`() {
+        val callState = ActiveCallState(
+            phoneNumber = "3516734880",
+            callerName = null,
+            status = CallUiStatus.ACTIVE,
+            connectedAtMillis = 123456L,
+            isMuted = true,
+            isSpeakerOn = true,
+            isOnHold = false,
+            canHold = true,
+            isBluetoothAvailable = false,
+            isBluetoothOn = false,
+            bluetoothDeviceName = null,
+        )
+        val snapshot = CallNotificationHelper.buildSnapshotFromState(callState)
+        assertEquals("3516734880", snapshot.displayName)
+        assertEquals("Ongoing call · Muted · Speaker", CallNotificationHelper.buildOngoingStatusSubtitle(snapshot))
+        assertEquals(
+            "On hold",
+            CallNotificationHelper.buildOngoingStatusSubtitle(snapshot.copy(status = CallUiStatus.HOLDING)),
+        )
+        assertEquals(
+            "Calling...",
+            CallNotificationHelper.buildOngoingStatusSubtitle(snapshot.copy(status = CallUiStatus.DIALING)),
         )
     }
 }

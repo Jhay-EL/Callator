@@ -1,6 +1,7 @@
 package com.callator.telecom
 
 import android.annotation.SuppressLint
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -11,28 +12,51 @@ import android.os.Build
 import android.telecom.Call
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
+import androidx.core.graphics.drawable.IconCompat
 import com.callator.CallatorApplication
 import com.callator.R
 import com.callator.ui.InCallActivity
 
 /**
- * Posts and clears the high-priority CallStyle incoming-call notification so Android 14+
- * Telecom reliably wakes the lock screen (via fullScreenIntent) or shows an Answer/Decline
- * heads-up banner without risking background activity launch failures.
+ * Posts and clears high-priority CallStyle incoming and ongoing call notifications so Android
+ * surfaces lock-screen call controls, the live status-bar in-call chip, and incoming call alerts.
  */
 object CallNotificationHelper {
 
     private const val INCOMING_CHANNEL_ID = "callator_incoming_calls"
-    private const val ONGOING_CHANNEL_ID = "callator_ongoing_calls"
+    private const val LEGACY_ONGOING_CHANNEL_ID = "callator_ongoing_calls"
+    private const val ONGOING_CHANNEL_ID = "callator_ongoing_calls_v2"
     private const val INCOMING_NOTIFICATION_ID = 2001
-    private const val ONGOING_NOTIFICATION_ID = 2002
+    internal const val ONGOING_NOTIFICATION_ID = 2002
+
+    private const val ONGOING_ACCENT_COLOR = 0xFF16A34A.toInt()
 
     const val ACTION_ANSWER_CALL = "com.callator.telecom.ACTION_ANSWER_CALL"
     const val ACTION_DECLINE_CALL = "com.callator.telecom.ACTION_DECLINE_CALL"
     const val ACTION_HANGUP_CALL = "com.callator.telecom.ACTION_HANGUP_CALL"
+    const val ACTION_TOGGLE_MUTE = "com.callator.telecom.ACTION_TOGGLE_MUTE"
+    const val ACTION_TOGGLE_SPEAKER = "com.callator.telecom.ACTION_TOGGLE_SPEAKER"
+    const val ACTION_TOGGLE_HOLD = "com.callator.telecom.ACTION_TOGGLE_HOLD"
+
+    internal data class OngoingCallSnapshot(
+        val displayName: String,
+        val phoneNumber: String,
+        val status: CallUiStatus,
+        val connectedAtMillis: Long?,
+        val isMuted: Boolean,
+        val isSpeakerOn: Boolean,
+        val isBluetoothOn: Boolean,
+        val bluetoothDeviceName: String?,
+        val isOnHold: Boolean,
+        val canHold: Boolean,
+    )
 
     @Volatile
     var isInCallUiVisible: Boolean = false
+        private set
+
+    @Volatile
+    internal var currentOngoingSnapshot: OngoingCallSnapshot? = null
         private set
 
     fun setInCallUiVisible(context: Context, visible: Boolean) {
@@ -49,6 +73,52 @@ object CallNotificationHelper {
         return isRinging && !isInCallUiVisible
     }
 
+    internal fun shouldPostOngoingCallNotification(status: CallUiStatus?): Boolean {
+        return (status == CallUiStatus.DIALING) ||
+            (status == CallUiStatus.ACTIVE) ||
+            (status == CallUiStatus.HOLDING)
+    }
+
+    internal fun buildOngoingStatusSubtitle(snapshot: OngoingCallSnapshot): String {
+        val base = when (snapshot.status) {
+            CallUiStatus.ACTIVE -> "Ongoing call"
+            CallUiStatus.HOLDING -> "On hold"
+            CallUiStatus.DIALING -> "Calling..."
+            CallUiStatus.RINGING -> "Incoming call"
+            CallUiStatus.DISCONNECTED -> "Disconnected"
+        }
+        if (snapshot.status != CallUiStatus.ACTIVE) return base
+
+        val extras = buildList {
+            if (snapshot.isMuted) add("Muted")
+            when {
+                snapshot.isSpeakerOn -> add("Speaker")
+                snapshot.isBluetoothOn -> add(
+                    snapshot.bluetoothDeviceName?.takeIf { it.isNotBlank() } ?: "Bluetooth",
+                )
+            }
+        }
+        return if (extras.isEmpty()) base else "$base · ${extras.joinToString(" · ")}"
+    }
+
+    internal fun buildSnapshotFromState(callState: ActiveCallState): OngoingCallSnapshot {
+        val displayName = callState.callerName?.takeIf { it.isNotBlank() }
+            ?: callState.phoneNumber.takeIf { it.isNotBlank() }
+            ?: "Ongoing call"
+        return OngoingCallSnapshot(
+            displayName = displayName,
+            phoneNumber = callState.phoneNumber,
+            status = callState.status,
+            connectedAtMillis = callState.connectedAtMillis,
+            isMuted = callState.isMuted,
+            isSpeakerOn = callState.isSpeakerOn,
+            isBluetoothOn = callState.isBluetoothOn,
+            bluetoothDeviceName = callState.bluetoothDeviceName,
+            isOnHold = callState.isOnHold,
+            canHold = callState.canHold,
+        )
+    }
+
     private data class CallerMeta(
         val number: String,
         val displayName: String,
@@ -63,7 +133,7 @@ object CallNotificationHelper {
         runCatching {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
             ensureIncomingChannel(manager)
-            manager.cancel(ONGOING_NOTIFICATION_ID)
+            stopOngoingCallNotification(context)
 
             val (number, displayName, person) = resolveCallerMeta(call)
             val fullScreenPendingIntent = buildInCallPendingIntent(context)
@@ -71,11 +141,12 @@ object CallNotificationHelper {
             val declinePendingIntent = buildActionPendingIntent(context, 2, ACTION_DECLINE_CALL)
 
             val notificationBuilder = NotificationCompat.Builder(context, INCOMING_CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_callator_notification)
+                .setSmallIcon(R.drawable.ic_call_ongoing)
                 .setContentTitle(displayName)
                 .setContentText(if (displayName != number) number else "Incoming call")
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setOngoing(true)
                 .setAutoCancel(false)
                 .setOnlyAlertOnce(true)
@@ -98,39 +169,136 @@ object CallNotificationHelper {
         }
     }
 
-    fun showOngoingCallNotification(
-        context: Context,
-        call: Call,
-        statusLabel: String,
-    ) {
+    fun syncOngoingCallNotification(context: Context, callState: ActiveCallState?) {
+        if ((callState == null) || !shouldPostOngoingCallNotification(callState.status)) {
+            stopOngoingCallNotification(context)
+            return
+        }
+
+        val snapshot = buildSnapshotFromState(callState)
+        currentOngoingSnapshot = snapshot
+
         runCatching {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
             ensureOngoingChannel(manager)
             manager.cancel(INCOMING_NOTIFICATION_ID)
 
-            val (_, displayName, person) = resolveCallerMeta(call)
-            val openPendingIntent = buildInCallPendingIntent(context)
-            val hangUpPendingIntent = buildActionPendingIntent(context, 3, ACTION_HANGUP_CALL)
+            if (OngoingCallService.isRunning) {
+                manager.notify(ONGOING_NOTIFICATION_ID, buildOngoingCallNotification(context, snapshot))
+            } else {
+                val fgsStarted = runCatching {
+                    OngoingCallService.startOrUpdate(context)
+                }.isSuccess
+                if (!fgsStarted) {
+                    manager.notify(ONGOING_NOTIFICATION_ID, buildOngoingCallNotification(context, snapshot))
+                }
+            }
+        }
+    }
 
-            val notification = NotificationCompat.Builder(context, ONGOING_CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_callator_notification)
-                .setContentTitle(displayName)
-                .setContentText(statusLabel)
-                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-                .setCategory(NotificationCompat.CATEGORY_CALL)
-                .setOngoing(true)
-                .setAutoCancel(false)
-                .setOnlyAlertOnce(true)
-                .setContentIntent(openPendingIntent)
-                .setStyle(
-                    NotificationCompat.CallStyle.forOngoingCall(
-                        person,
-                        hangUpPendingIntent,
+    internal fun buildOngoingCallNotification(
+        context: Context,
+        explicitSnapshot: OngoingCallSnapshot? = currentOngoingSnapshot,
+    ): Notification {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (manager != null) {
+            ensureOngoingChannel(manager)
+        }
+
+        val snapshot = explicitSnapshot ?: OngoingCallSnapshot(
+            displayName = "Ongoing call",
+            phoneNumber = "",
+            status = CallUiStatus.ACTIVE,
+            connectedAtMillis = System.currentTimeMillis(),
+            isMuted = false,
+            isSpeakerOn = false,
+            isBluetoothOn = false,
+            bluetoothDeviceName = null,
+            isOnHold = false,
+            canHold = false,
+        )
+
+        val person = Person.Builder()
+            .setName(snapshot.displayName)
+            .setImportant(true)
+            .build()
+        val openPendingIntent = buildInCallPendingIntent(context)
+        val hangUpPendingIntent = buildActionPendingIntent(context, 3, ACTION_HANGUP_CALL)
+        val mutePendingIntent = buildActionPendingIntent(context, 4, ACTION_TOGGLE_MUTE)
+        val speakerPendingIntent = buildActionPendingIntent(context, 5, ACTION_TOGGLE_SPEAKER)
+
+        val builder = NotificationCompat.Builder(context, ONGOING_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_call_ongoing)
+            .setContentTitle(snapshot.displayName)
+            .setContentText(buildOngoingStatusSubtitle(snapshot))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setColor(ONGOING_ACCENT_COLOR)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openPendingIntent)
+            .setStyle(
+                NotificationCompat.CallStyle.forOngoingCall(
+                    person,
+                    hangUpPendingIntent,
+                ),
+            )
+            .addAction(
+                NotificationCompat.Action.Builder(
+                    IconCompat.createWithResource(
+                        context,
+                        if (snapshot.isMuted) R.drawable.ic_call_mic_off else R.drawable.ic_call_mic,
                     ),
-                )
-                .build()
+                    if (snapshot.isMuted) "Unmute" else "Mute",
+                    mutePendingIntent,
+                ).build(),
+            )
+            .addAction(
+                NotificationCompat.Action.Builder(
+                    IconCompat.createWithResource(context, R.drawable.ic_call_speaker),
+                    if (snapshot.isSpeakerOn) "Speaker On" else "Speaker",
+                    speakerPendingIntent,
+                ).build(),
+            )
 
-            manager.notify(ONGOING_NOTIFICATION_ID, notification)
+        if (snapshot.canHold) {
+            val holdPendingIntent = buildActionPendingIntent(context, 6, ACTION_TOGGLE_HOLD)
+            builder.addAction(
+                NotificationCompat.Action.Builder(
+                    IconCompat.createWithResource(
+                        context,
+                        if (snapshot.isOnHold) R.drawable.ic_call_play else R.drawable.ic_call_pause,
+                    ),
+                    if (snapshot.isOnHold) "Resume" else "Hold",
+                    holdPendingIntent,
+                ).build(),
+            )
+        }
+
+        val connectTime = snapshot.connectedAtMillis
+        if ((snapshot.status == CallUiStatus.ACTIVE) && (connectTime != null) && (connectTime > 0L)) {
+            builder
+                .setWhen(connectTime)
+                .setShowWhen(true)
+                .setUsesChronometer(true)
+        } else {
+            builder
+                .setWhen(System.currentTimeMillis())
+                .setShowWhen(false)
+                .setUsesChronometer(false)
+        }
+
+        return builder.build()
+    }
+
+    fun stopOngoingCallNotification(context: Context) {
+        currentOngoingSnapshot = null
+        runCatching { OngoingCallService.stop(context) }
+        runCatching {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            manager.cancel(ONGOING_NOTIFICATION_ID)
         }
     }
 
@@ -142,11 +310,8 @@ object CallNotificationHelper {
     }
 
     fun cancelAllCallNotifications(context: Context) {
-        runCatching {
-            val manager = context.getSystemService(NotificationManager::class.java) ?: return
-            manager.cancel(INCOMING_NOTIFICATION_ID)
-            manager.cancel(ONGOING_NOTIFICATION_ID)
-        }
+        stopOngoingCallNotification(context)
+        cancelIncomingCallNotification(context)
     }
 
     private fun resolveCallerMeta(call: Call): CallerMeta {
@@ -205,22 +370,23 @@ object CallNotificationHelper {
             NotificationManager.IMPORTANCE_HIGH,
         ).apply {
             description = "Incoming phone call alerts"
-            // Telecom handles system ringtone/vibration when IN_CALL_SERVICE_RINGING is false.
             setSound(null, null)
-            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
         manager.createNotificationChannel(channel)
     }
 
     private fun ensureOngoingChannel(manager: NotificationManager) {
+        runCatching { manager.deleteNotificationChannel(LEGACY_ONGOING_CHANNEL_ID) }
         val channel = NotificationChannel(
             ONGOING_CHANNEL_ID,
             "Ongoing Calls",
-            NotificationManager.IMPORTANCE_LOW,
+            NotificationManager.IMPORTANCE_DEFAULT,
         ).apply {
-            description = "Ongoing and dialing phone calls"
+            description = "Status bar in-call indicator and lock screen call controls"
             setSound(null, null)
-            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+            setShowBadge(false)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
         manager.createNotificationChannel(channel)
     }
@@ -246,6 +412,18 @@ class CallActionReceiver : BroadcastReceiver() {
             -> {
                 CallNotificationHelper.cancelAllCallNotifications(context)
                 app.callRepository.disconnectOrRejectCall()
+            }
+
+            CallNotificationHelper.ACTION_TOGGLE_MUTE -> {
+                app.callRepository.toggleMute()
+            }
+
+            CallNotificationHelper.ACTION_TOGGLE_SPEAKER -> {
+                app.callRepository.toggleSpeaker()
+            }
+
+            CallNotificationHelper.ACTION_TOGGLE_HOLD -> {
+                app.callRepository.toggleHold()
             }
         }
     }
