@@ -1,14 +1,15 @@
 package com.callator.ui
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.ContactsContract
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -27,43 +28,29 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.FiberManualRecord
-import androidx.compose.material.icons.filled.Flag
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -86,14 +73,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import com.callator.CallatorApplication
 import com.callator.data.AiContextProfile
+import com.callator.data.AiSuggestionEngine
 import com.callator.data.AiSuggestionLanguage
 import com.callator.data.AiSuggestionTone
 import com.callator.data.CallAudioSourceOption
 import com.callator.data.CallIntentionPreset
+import com.callator.data.ContactItem
+import com.callator.data.LiveTranslationEngine
 import com.callator.network.ConnectionPhase
+import com.callator.network.Gemma4ModelStatus
 import com.callator.network.ReplySuggestion
 import com.callator.service.CallTranslationService
 import com.callator.service.CaptionEntry
@@ -101,9 +92,17 @@ import com.callator.service.SuggestionTurnGroup
 import com.callator.telecom.ActiveCallState
 import com.callator.telecom.CallNotificationHelper
 import com.callator.telecom.CallUiStatus
+import com.callator.ui.components.AddCallSheet
+import com.callator.ui.components.AiContextAndToneDropdownChip
 import com.callator.ui.components.CallIntentionSheet
+import com.callator.ui.components.DtmfKeypadSheet
+import com.callator.ui.components.InCallPrimaryPage
+import com.callator.ui.components.InCallTranslateAiPage
+import com.callator.ui.components.SuggestionItemCard
 import com.callator.ui.theme.CallatorTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.milliseconds
 
 class InCallActivity : ComponentActivity() {
@@ -141,25 +140,19 @@ class InCallActivity : ComponentActivity() {
                     activeIntention,
                     activeIntentionId,
                 ) = translationUiState
-                val (
-                    _,
-                    _,
-                    _,
-                    _,
-                    _,
-                    _,
-                    audioSourceOption,
-                    autoStartTranslation,
-                    _,
-                    showOriginalSpeech,
-                    aiSuggestionsEnabled,
-                    aiSuggestionLanguage,
-                    aiSuggestionTone,
-                    _,
-                    localTtsPlaybackEnabled,
-                ) = app.settingsRepository.settings.collectAsState().value
+                val settings by app.settingsRepository.settings.collectAsState()
+                val gemma4Status by app.gemma4AudioModelManager.status.collectAsState()
+                val usesGemma4 =
+                    (settings.translationEngine == LiveTranslationEngine.ON_DEVICE_GEMMA4_AUDIO) ||
+                        (settings.aiSuggestionsEnabled && (settings.aiSuggestionEngine == AiSuggestionEngine.GEMMA4))
                 val aiContextState by app.aiContextRepository.state.collectAsState()
                 val (intentionPresets) = app.callIntentionRepository.state.collectAsState().value
+                var contactsList by remember { mutableStateOf<List<ContactItem>>(emptyList()) }
+                LaunchedEffect(Unit) {
+                    contactsList = withContext(Dispatchers.IO) {
+                        runCatching { app.contactsRepository.loadContacts() }.getOrDefault(emptyList())
+                    }
+                }
 
                 LaunchedEffect(activeCall) {
                     val call = activeCall
@@ -183,23 +176,26 @@ class InCallActivity : ComponentActivity() {
                     audioWarning = translationUiState.audioWarning,
                     recordingError = recordingError,
                     captions = captions,
-                    showOriginalSpeech = showOriginalSpeech,
-                    localTtsPlaybackEnabled = localTtsPlaybackEnabled,
-                    autoStartTranslation = autoStartTranslation,
-                    currentAudioSource = audioSourceOption,
+                    showOriginalSpeech = settings.showOriginalSpeech,
+                    localTtsPlaybackEnabled = settings.localTtsPlaybackEnabled,
+                    autoStartTranslation = settings.autoStartTranslation,
+                    currentAudioSource = settings.audioSourceOption,
+                    usesGemma4 = usesGemma4,
+                    gemma4Status = gemma4Status,
                     suggestions = suggestions,
                     suggestionHistory = suggestionHistory,
                     isSuggesting = isSuggesting,
                     suggestionError = suggestionError,
-                    aiSuggestionsEnabled = aiSuggestionsEnabled,
-                    suggestionLanguage = aiSuggestionLanguage,
-                    suggestionTone = aiSuggestionTone,
+                    aiSuggestionsEnabled = settings.aiSuggestionsEnabled,
+                    suggestionLanguage = settings.aiSuggestionLanguage,
+                    suggestionTone = settings.aiSuggestionTone,
                     aiContextProfiles = aiContextState.profiles,
                     activeProfileId = aiContextState.activeProfile?.id.orEmpty(),
                     activeProfileTitle = aiContextState.activeProfile?.title.orEmpty(),
                     intentionPresets = intentionPresets,
                     activeIntention = activeIntention,
                     activeIntentionId = activeIntentionId,
+                    contacts = contactsList,
                     onSelectAiContextProfile = { app.translationController.selectAiContextProfile(it) },
                     onSelectAiSuggestionTone = { app.translationController.setAiSuggestionTone(it) },
                     onSelectIntentionPreset = { preset ->
@@ -219,7 +215,7 @@ class InCallActivity : ComponentActivity() {
                     onRequestSuggestion = { app.translationController.requestSuggestionNow() },
                     onToggleAiSuggestions = { app.translationController.setAiSuggestionsEnabled(it) },
                     onToggleLocalTtsPlayback = {
-                        app.translationController.setLocalTtsPlaybackEnabled(!localTtsPlaybackEnabled)
+                        app.translationController.setLocalTtsPlaybackEnabled(!settings.localTtsPlaybackEnabled)
                     },
                     onAnswer = {
                         CallNotificationHelper.cancelIncomingCallNotification(this@InCallActivity)
@@ -231,6 +227,37 @@ class InCallActivity : ComponentActivity() {
                     },
                     onToggleMute = { app.callRepository.toggleMute() },
                     onToggleSpeaker = { app.callRepository.toggleSpeaker() },
+                    onToggleBluetooth = { app.callRepository.toggleBluetooth() },
+                    onToggleHold = { app.callRepository.toggleHold() },
+                    onPlaceSecondCall = { number -> app.callRepository.addCall(number) },
+                    onMergeCalls = { app.callRepository.mergeCalls() },
+                    onSwapCalls = { app.callRepository.swapCalls() },
+                    onPlayDtmf = { digit -> app.callRepository.playDtmfTone(digit) },
+                    onStopDtmf = { app.callRepository.stopDtmfTone() },
+                    onSetLowSignal = { active -> app.callRepository.setLowSignalActive(active) },
+                    onSendMessage = {
+                        val number = activeCall?.phoneNumber?.takeIf { it.isNotBlank() && it != "Unknown" }
+                        if (number != null) {
+                            runCatching {
+                                startActivity(
+                                    Intent(Intent.ACTION_SENDTO, "smsto:${Uri.encode(number)}".toUri()),
+                                )
+                            }
+                        }
+                    },
+                    onAddToContacts = {
+                        val number = activeCall?.phoneNumber?.takeIf { it.isNotBlank() && it != "Unknown" }
+                        if (number != null) {
+                            runCatching {
+                                startActivity(
+                                    Intent(Intent.ACTION_INSERT_OR_EDIT).apply {
+                                        type = ContactsContract.Contacts.CONTENT_ITEM_TYPE
+                                        putExtra(ContactsContract.Intents.Insert.PHONE, number)
+                                    },
+                                )
+                            }
+                        }
+                    },
                     onToggleTranslate = {
                         if (isTranslating) {
                             CallTranslationService.stop(this@InCallActivity)
@@ -265,10 +292,12 @@ class InCallActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         CallNotificationHelper.setInCallUiVisible(this, visible = true)
+        (application as CallatorApplication).callRepository.refreshContactStatus()
     }
 
     override fun onStop() {
         CallNotificationHelper.setInCallUiVisible(this, visible = false)
+        (application as CallatorApplication).callRepository.setLowSignalActive(false)
         (application as CallatorApplication).callRepository.syncIncomingNotificationIfRinging(this)
         super.onStop()
     }
@@ -296,6 +325,8 @@ private fun InCallScreen(
     localTtsPlaybackEnabled: Boolean,
     autoStartTranslation: Boolean,
     currentAudioSource: CallAudioSourceOption,
+    usesGemma4: Boolean,
+    gemma4Status: Gemma4ModelStatus,
     suggestions: List<ReplySuggestion>,
     suggestionHistory: List<SuggestionTurnGroup>,
     isSuggesting: Boolean,
@@ -309,6 +340,7 @@ private fun InCallScreen(
     intentionPresets: List<CallIntentionPreset>,
     activeIntention: String,
     activeIntentionId: String?,
+    contacts: List<ContactItem>,
     onSelectAiContextProfile: (String) -> Unit,
     onSelectAiSuggestionTone: (AiSuggestionTone) -> Unit,
     onSelectIntentionPreset: (CallIntentionPreset) -> Unit,
@@ -321,14 +353,25 @@ private fun InCallScreen(
     onHangup: () -> Unit,
     onToggleMute: () -> Unit,
     onToggleSpeaker: () -> Unit,
+    onToggleBluetooth: () -> Unit,
+    onToggleHold: () -> Unit,
+    onPlaceSecondCall: (String) -> Unit,
+    onMergeCalls: () -> Unit,
+    onSwapCalls: () -> Unit,
+    onPlayDtmf: (Char) -> Unit,
+    onStopDtmf: () -> Unit,
+    onSetLowSignal: (Boolean) -> Unit,
+    onSendMessage: () -> Unit,
+    onAddToContacts: () -> Unit,
     onToggleTranslate: () -> Unit,
     onToggleRecord: () -> Unit,
     onSwitchToVoiceCallAndRetry: () -> Unit,
 ) {
     var elapsedSeconds by remember { mutableLongStateOf(0L) }
-    var aiCardExpanded by remember { mutableStateOf(value = true) }
     var showIntentionSheet by remember { mutableStateOf(value = false) }
-    val listState = rememberLazyListState()
+    var showKeypadSheet by remember { mutableStateOf(value = false) }
+    var showAddCallSheet by remember { mutableStateOf(value = false) }
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
 
     if (showIntentionSheet) {
         CallIntentionSheet(
@@ -339,6 +382,22 @@ private fun InCallScreen(
             onApplyCustom = onApplyCustomIntention,
             onClearIntention = onClearIntention,
         ) { showIntentionSheet = false }
+    }
+
+    if (showKeypadSheet) {
+        DtmfKeypadSheet(
+            onPlayDtmf = onPlayDtmf,
+            onStopDtmf = onStopDtmf,
+            onDismiss = { showKeypadSheet = false },
+        )
+    }
+
+    if (showAddCallSheet) {
+        AddCallSheet(
+            contacts = contacts,
+            onPlaceCall = onPlaceSecondCall,
+            onDismiss = { showAddCallSheet = false },
+        )
     }
 
     LaunchedEffect(call?.status, call?.connectedAtMillis) {
@@ -352,33 +411,6 @@ private fun InCallScreen(
             elapsedSeconds = 0L
         }
     }
-
-    LaunchedEffect(captions.size, captions.lastOrNull()?.translatedEnglish) {
-        if (captions.isNotEmpty()) {
-            listState.animateScrollToItem(captions.lastIndex)
-        }
-    }
-
-    val badgeContainer by animateColorAsState(
-        targetValue = when (phase) {
-            ConnectionPhase.READY -> MaterialTheme.colorScheme.primaryContainer
-            ConnectionPhase.CONNECTING -> MaterialTheme.colorScheme.secondaryContainer
-            ConnectionPhase.ERROR -> MaterialTheme.colorScheme.errorContainer
-            ConnectionPhase.DISCONNECTED -> MaterialTheme.colorScheme.surfaceContainerHighest
-        },
-        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-        label = "phase_badge_bg",
-    )
-    val badgeContent by animateColorAsState(
-        targetValue = when (phase) {
-            ConnectionPhase.READY -> MaterialTheme.colorScheme.onPrimaryContainer
-            ConnectionPhase.CONNECTING -> MaterialTheme.colorScheme.onSecondaryContainer
-            ConnectionPhase.ERROR -> MaterialTheme.colorScheme.onErrorContainer
-            ConnectionPhase.DISCONNECTED -> MaterialTheme.colorScheme.onSurfaceVariant
-        },
-        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-        label = "phase_badge_fg",
-    )
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -418,415 +450,84 @@ private fun InCallScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+                .padding(innerPadding),
         ) {
-            Row(
+            if (!recordingError.isNullOrBlank() && (recordingError != errorMessage)) {
+                Text(
+                    text = "Recording: $recordingError",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                )
+            }
+
+            HorizontalPager(
+                state = pagerState,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = call?.callerName?.takeIf { it.isNotBlank() } ?: call?.phoneNumber ?: "Call Ended",
-                        style = MaterialTheme.typography.headlineSmallEmphasized,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    .weight(1f),
+            ) { page ->
+                when (page) {
+                    0 -> InCallPrimaryPage(
+                        call = call,
+                        elapsedSeconds = elapsedSeconds,
+                        isTranslating = isTranslating,
+                        isRecording = isRecording,
+                        onToggleMute = onToggleMute,
+                        onOpenKeypad = { showKeypadSheet = true },
+                        onToggleSpeaker = onToggleSpeaker,
+                        onToggleBluetooth = onToggleBluetooth,
+                        onToggleHold = onToggleHold,
+                        onOpenAddCall = { showAddCallSheet = true },
+                        onMergeCalls = onMergeCalls,
+                        onSwapCalls = onSwapCalls,
+                        onToggleTranslate = onToggleTranslate,
+                        onToggleRecord = onToggleRecord,
+                        onSendMessage = onSendMessage,
+                        onAddToContacts = onAddToContacts,
+                        onSetLowSignal = onSetLowSignal,
+                        onHangup = onHangup,
                     )
-                    if (!call?.callerName.isNullOrBlank() && call.phoneNumber.isNotBlank()) {
-                        Text(
-                            text = call.phoneNumber,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
 
-                Spacer(modifier = Modifier.width(10.dp))
-
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(50),
-                ) {
-                    Text(
-                        text = when (call?.status) {
-                            CallUiStatus.RINGING -> "Incoming Call"
-                            CallUiStatus.DIALING -> "Calling..."
-                            CallUiStatus.HOLDING -> "On Hold"
-                            CallUiStatus.ACTIVE -> formatDuration(elapsedSeconds)
-                            CallUiStatus.DISCONNECTED, null -> "Disconnected"
-                        },
-                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    1 -> InCallTranslateAiPage(
+                        call = call,
+                        isTranslating = isTranslating,
+                        phase = phase,
+                        statusNote = statusNote,
+                        errorMessage = errorMessage,
+                        audioWarning = audioWarning,
+                        captions = captions,
+                        showOriginalSpeech = showOriginalSpeech,
+                        localTtsPlaybackEnabled = localTtsPlaybackEnabled,
+                        currentAudioSource = currentAudioSource,
+                        usesGemma4 = usesGemma4,
+                        gemma4Status = gemma4Status,
+                        suggestions = suggestions,
+                        suggestionHistory = suggestionHistory,
+                        isSuggesting = isSuggesting,
+                        suggestionError = suggestionError,
+                        aiSuggestionsEnabled = aiSuggestionsEnabled,
+                        suggestionLanguage = suggestionLanguage,
+                        suggestionTone = suggestionTone,
+                        aiContextProfiles = aiContextProfiles,
+                        activeProfileId = activeProfileId,
+                        activeProfileTitle = activeProfileTitle,
+                        intentionPresets = intentionPresets,
+                        activeIntention = activeIntention,
+                        activeIntentionId = activeIntentionId,
+                        onSelectAiContextProfile = onSelectAiContextProfile,
+                        onSelectAiSuggestionTone = onSelectAiSuggestionTone,
+                        onSelectIntentionPreset = onSelectIntentionPreset,
+                        onClearIntention = onClearIntention,
+                        onOpenIntentionSheet = { showIntentionSheet = true },
+                        onRequestSuggestion = onRequestSuggestion,
+                        onToggleAiSuggestions = onToggleAiSuggestions,
+                        onToggleLocalTtsPlayback = onToggleLocalTtsPlayback,
+                        onToggleTranslate = onToggleTranslate,
+                        onSwitchToVoiceCallAndRetry = onSwitchToVoiceCallAndRetry,
                     )
                 }
             }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = MaterialTheme.shapes.extraLarge,
-                tonalElevation = 0.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .heightIn(min = 130.dp),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(14.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Translate,
-                            contentDescription = "Live translation",
-                            tint = if (phase == ConnectionPhase.READY) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(20.dp),
-                        )
-
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Surface(
-                                onClick = onToggleLocalTtsPlayback,
-                                color = if (localTtsPlaybackEnabled) {
-                                    MaterialTheme.colorScheme.tertiaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHighest
-                                },
-                                shape = RoundedCornerShape(50),
-                                modifier = Modifier.height(32.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                                        contentDescription = "Toggle spoken TTS",
-                                        tint = if (localTtsPlaybackEnabled) {
-                                            MaterialTheme.colorScheme.onTertiaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = if (localTtsPlaybackEnabled) "TTS On" else "TTS",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (localTtsPlaybackEnabled) {
-                                            MaterialTheme.colorScheme.onTertiaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        softWrap = false,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-
-                            if (isRecording) {
-                                Surface(
-                                    color = Color(0xFFDC2626),
-                                    shape = RoundedCornerShape(50),
-                                    modifier = Modifier.height(32.dp),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.FiberManualRecord,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(10.dp),
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = "REC",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White,
-                                            softWrap = false,
-                                            maxLines = 1,
-                                        )
-                                    }
-                                }
-                            }
-
-                            Surface(
-                                color = badgeContainer,
-                                shape = RoundedCornerShape(50),
-                                modifier = Modifier.height(32.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    if (phase == ConnectionPhase.CONNECTING) {
-                                        LoadingIndicator(
-                                            color = badgeContent,
-                                            modifier = Modifier.size(14.dp),
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                    }
-                                    Text(
-                                        text = when (phase) {
-                                            ConnectionPhase.READY -> "LIVE"
-                                            ConnectionPhase.CONNECTING -> "CONNECTING"
-                                            ConnectionPhase.ERROR -> "ERROR"
-                                            ConnectionPhase.DISCONNECTED -> "OFF"
-                                        },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = badgeContent,
-                                        softWrap = false,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    AnimatedVisibility(visible = phase == ConnectionPhase.READY) {
-                        Column {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            LinearWavyProgressIndicator(
-                                color = MaterialTheme.colorScheme.primary,
-                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                    }
-
-                    if (!statusNote.isNullOrBlank() && (phase != ConnectionPhase.READY)) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = statusNote,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-
-                    if (!errorMessage.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Surface(
-                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
-                            shape = MaterialTheme.shapes.large,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Text(
-                                    text = errorMessage,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    FilledTonalButton(
-                                        onClick = onToggleTranslate,
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Refresh,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Retry")
-                                    }
-                                    if (currentAudioSource == CallAudioSourceOption.VOICE_DOWNLINK) {
-                                        FilledTonalButton(
-                                            onClick = onSwitchToVoiceCallAndRetry,
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                        ) {
-                                            Text("Try VOICE_CALL")
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (!audioWarning.isNullOrBlank() && errorMessage.isNullOrBlank() && captions.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                text = audioWarning,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            )
-                        }
-                    }
-
-                    if (!recordingError.isNullOrBlank() && (recordingError != errorMessage)) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Recording: $recordingError",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    if (captions.isEmpty()) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                            ) {
-                                Text(
-                                    text = when {
-                                        !audioWarning.isNullOrBlank() ->
-                                            audioWarning
-                                        phase == ConnectionPhase.CONNECTING ->
-                                            "Preparing on-device Italian→English translator..."
-                                        isTranslating ->
-                                            "Listening to caller..."
-                                        call?.status == CallUiStatus.DIALING ->
-                                            "Calling... Choose an intention in the dropdown below to prepare your opening."
-                                        else ->
-                                            "Tap Translate below to start caller-only English captions."
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = if (!audioWarning.isNullOrBlank()) {
-                                        MaterialTheme.colorScheme.tertiary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    textAlign = TextAlign.Center,
-                                )
-                                if (!audioWarning.isNullOrBlank() && (currentAudioSource == CallAudioSourceOption.VOICE_DOWNLINK)) {
-                                    FilledTonalButton(
-                                        onClick = onSwitchToVoiceCallAndRetry,
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    ) {
-                                        Text("Try VOICE_CALL")
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            items(captions, key = { (id) -> id }) { (_, translatedEnglish, originalSpeech) ->
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    shape = MaterialTheme.shapes.large,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .animateItem(
-                                            fadeInSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-                                            placementSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-                                        ),
-                                ) {
-                                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                                        if (showOriginalSpeech && originalSpeech.isNotBlank()) {
-                                            Text(
-                                                text = originalSpeech.trim(),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                            Spacer(modifier = Modifier.height(4.dp))
-                                        }
-                                        Text(
-                                            text = translatedEnglish.ifBlank { "..." }.trim(),
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            AiReplySuggestionCard(
-                aiContextProfiles = aiContextProfiles,
-                activeProfileId = activeProfileId,
-                activeProfileTitle = activeProfileTitle,
-                intentionPresets = intentionPresets,
-                activeIntention = activeIntention,
-                activeIntentionId = activeIntentionId,
-                suggestions = suggestions,
-                suggestionHistory = suggestionHistory,
-                isSuggesting = isSuggesting,
-                suggestionError = suggestionError,
-                suggestionLanguage = suggestionLanguage,
-                suggestionTone = suggestionTone,
-                aiSuggestionsEnabled = aiSuggestionsEnabled,
-                expanded = aiCardExpanded,
-                onExpandedChange = { aiCardExpanded = it },
-                isTranslating = isTranslating,
-                canSuggest = aiSuggestionsEnabled,
-                onSelectAiContextProfile = onSelectAiContextProfile,
-                onSelectAiSuggestionTone = onSelectAiSuggestionTone,
-                onSelectIntentionPreset = onSelectIntentionPreset,
-                onClearIntention = onClearIntention,
-                onOpenIntentionSheet = { showIntentionSheet = true },
-                onRequestSuggestion = onRequestSuggestion,
-                onToggleAiSuggestions = onToggleAiSuggestions,
-                modifier = if (aiSuggestionsEnabled && aiCardExpanded) {
-                    Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .heightIn(min = 130.dp)
-                } else {
-                    Modifier.fillMaxWidth()
-                },
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            ActiveCallControlDock(
-                isMuted = call?.isMuted == true,
-                isTranslating = isTranslating,
-                isRecording = isRecording,
-                isSpeakerOn = call?.isSpeakerOn == true,
-                onToggleMute = onToggleMute,
-                onToggleTranslate = onToggleTranslate,
-                onToggleRecord = onToggleRecord,
-                onToggleSpeaker = onToggleSpeaker,
-                onHangup = onHangup,
-            )
         }
     }
 }
@@ -1188,90 +889,6 @@ private fun IncomingCallCircleAction(
     }
 }
 
-@Composable
-private fun ActiveCallControlDock(
-    isMuted: Boolean,
-    isTranslating: Boolean,
-    isRecording: Boolean,
-    isSpeakerOn: Boolean,
-    onToggleMute: () -> Unit,
-    onToggleTranslate: () -> Unit,
-    onToggleRecord: () -> Unit,
-    onToggleSpeaker: () -> Unit,
-    onHangup: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 4.dp, bottom = 6.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ActiveCallIconButton(
-            icon = if (isMuted) Icons.Default.MicOff else Icons.Default.Mic,
-            contentDescription = if (isMuted) "Unmute" else "Mute",
-            containerColor = if (isMuted) Color(0xFF3A3A42) else MaterialTheme.colorScheme.surfaceContainerLow,
-            contentColor = if (isMuted) Color.White else MaterialTheme.colorScheme.onSurface,
-            onClick = onToggleMute,
-        )
-        ActiveCallIconButton(
-            icon = Icons.Default.Translate,
-            contentDescription = if (isTranslating) "Stop Live Translation" else "Start Live Translation",
-            containerColor = if (isTranslating) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow,
-            contentColor = if (isTranslating) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-            onClick = onToggleTranslate,
-        )
-        ActiveCallIconButton(
-            icon = if (isRecording) Icons.Default.Stop else Icons.Default.FiberManualRecord,
-            contentDescription = if (isRecording) "Stop Recording" else "Record Call",
-            containerColor = if (isRecording) Color(0xFFDC2626) else MaterialTheme.colorScheme.surfaceContainerLow,
-            contentColor = if (isRecording) Color.White else MaterialTheme.colorScheme.onSurface,
-            onClick = onToggleRecord,
-        )
-        ActiveCallIconButton(
-            icon = Icons.AutoMirrored.Filled.VolumeUp,
-            contentDescription = if (isSpeakerOn) "Speaker Off" else "Speaker On",
-            containerColor = if (isSpeakerOn) Color(0xFF3A3A42) else MaterialTheme.colorScheme.surfaceContainerLow,
-            contentColor = if (isSpeakerOn) Color.White else MaterialTheme.colorScheme.onSurface,
-            onClick = onToggleSpeaker,
-        )
-        ActiveCallIconButton(
-            icon = Icons.Default.CallEnd,
-            contentDescription = "End Call",
-            containerColor = Color(0xFFDC2626),
-            contentColor = Color.White,
-            onClick = onHangup,
-            width = 62.dp,
-        )
-    }
-}
-
-@Composable
-private fun ActiveCallIconButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    contentDescription: String,
-    containerColor: Color,
-    contentColor: Color,
-    onClick: () -> Unit,
-    width: androidx.compose.ui.unit.Dp = 52.dp,
-) {
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = containerColor,
-        contentColor = contentColor,
-        modifier = Modifier.size(width = width, height = 52.dp),
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                modifier = Modifier.size(24.dp),
-            )
-        }
-    }
-}
-
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun IncomingAiReplyCard(
@@ -1498,659 +1115,3 @@ private fun IncomingAiReplyCard(
     }
 }
 
-@Composable
-private fun SuggestionItemCard(
-    item: ReplySuggestion,
-    suggestionLanguage: AiSuggestionLanguage,
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            when (suggestionLanguage) {
-                AiSuggestionLanguage.BILINGUAL_IT_EN -> {
-                    Text(
-                        text = item.italian.ifBlank { item.english },
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    if (item.english.isNotBlank() && item.italian.isNotBlank()) {
-                        Text(
-                            text = item.english,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-
-                AiSuggestionLanguage.ITALIAN_ONLY -> {
-                    Text(
-                        text = item.italian.ifBlank { item.english },
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-
-                AiSuggestionLanguage.ENGLISH_ONLY -> {
-                    Text(
-                        text = item.english.ifBlank { item.italian },
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AiContextAndToneDropdownChip(
-    profiles: List<AiContextProfile>,
-    activeProfileId: String,
-    activeProfileTitle: String,
-    selectedTone: AiSuggestionTone,
-    onSelectProfile: (String) -> Unit,
-    onSelectTone: (AiSuggestionTone) -> Unit,
-    onSelectIntentionPreset: (CallIntentionPreset) -> Unit,
-    modifier: Modifier = Modifier,
-    intentionPresets: List<CallIntentionPreset> = emptyList(),
-    activeIntention: String = "",
-    activeIntentionId: String? = null,
-    includeIntentionsInDropdown: Boolean = true,
-    onClearIntention: () -> Unit = {},
-    onOpenIntentionSheet: () -> Unit = {},
-) {
-    var expanded by remember { mutableStateOf(value = false) }
-    val activeIntentionLabel = remember(activeIntention, activeIntentionId, intentionPresets) {
-        if (activeIntention.isBlank()) {
-            null
-        } else {
-            intentionPresets.firstOrNull {
-                (it.id == activeIntentionId) ||
-                    it.effectivePrompt.equals(activeIntention, ignoreCase = true)
-            }?.title ?: activeIntention.trim().let { raw ->
-                if (raw.length > 18) "${raw.take(18)}…" else raw
-            }
-        }
-    }
-    val hasActiveIntention = includeIntentionsInDropdown && (activeIntentionLabel != null)
-    val chipText = buildString {
-        append(activeProfileTitle.ifBlank { "Notes" })
-        append(" · ")
-        append(activeIntentionLabel ?: selectedTone.chipLabel)
-    }
-
-    Box(modifier = modifier) {
-        Surface(
-            onClick = { expanded = true },
-            shape = RoundedCornerShape(50),
-            color = if (hasActiveIntention) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerHigh
-            },
-            modifier = Modifier.height(32.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.padding(start = 10.dp, end = 8.dp),
-            ) {
-                if (hasActiveIntention) {
-                    Icon(
-                        imageVector = Icons.Default.Flag,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(13.dp),
-                    )
-                }
-                Text(
-                    text = chipText,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (hasActiveIntention) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                Icon(
-                    imageVector = Icons.Default.ExpandMore,
-                    contentDescription = "Select Call Intention, AI Notes, and Tone",
-                    tint = if (hasActiveIntention) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-        }
-
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            shape = RoundedCornerShape(22.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.widthIn(min = 252.dp, max = 296.dp),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                // 1. Compact segmented Tone selector row
-                Text(
-                    text = "Reply Tone",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    AiSuggestionTone.entries.forEach { tone ->
-                        val isSelected = tone == selectedTone
-                        Surface(
-                            onClick = {
-                                expanded = false
-                                onSelectTone(tone)
-                            },
-                            shape = RoundedCornerShape(50),
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerLow
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(32.dp),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = tone.chipLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // 2. Call Intention section with inline Custom / Clear header actions
-                if (includeIntentionsInDropdown) {
-                    HorizontalDivider(
-                        thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.padding(vertical = 2.dp),
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = "Intention",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (activeIntention.isNotBlank()) {
-                                Surface(
-                                    onClick = {
-                                        expanded = false
-                                        onClearIntention()
-                                    },
-                                    shape = RoundedCornerShape(50),
-                                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
-                                ) {
-                                    Text(
-                                        text = "Clear",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onErrorContainer,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                    )
-                                }
-                            }
-                            Surface(
-                                onClick = {
-                                    expanded = false
-                                    onOpenIntentionSheet()
-                                },
-                                shape = RoundedCornerShape(50),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            ) {
-                                Text(
-                                    text = if (activeIntention.isNotBlank()) "Edit" else "Custom",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    val matchesPreset = intentionPresets.any {
-                        (it.id == activeIntentionId) ||
-                            (activeIntention.isNotBlank() &&
-                                it.effectivePrompt.equals(activeIntention, ignoreCase = true))
-                    }
-                    if (activeIntention.isNotBlank() && !matchesPreset) {
-                        CompactDropdownOptionRow(
-                            label = activeIntention,
-                            selected = true,
-                        ) {
-                            expanded = false
-                            onOpenIntentionSheet()
-                        }
-                    }
-
-                    intentionPresets.forEach { preset ->
-                        val isSelected = (preset.id == activeIntentionId) ||
-                            (activeIntention.isNotBlank() &&
-                                activeIntention.equals(preset.effectivePrompt, ignoreCase = true))
-                        CompactDropdownOptionRow(
-                            label = preset.title,
-                            selected = isSelected,
-                        ) {
-                            expanded = false
-                            if (isSelected) onClearIntention() else onSelectIntentionPreset(preset)
-                        }
-                    }
-                }
-
-                // 3. AI Notes section
-                if (profiles.isNotEmpty()) {
-                    HorizontalDivider(
-                        thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.padding(vertical = 2.dp),
-                    )
-                    Text(
-                        text = "AI Notes",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                    )
-                    profiles.forEach { (id, title) ->
-                        CompactDropdownOptionRow(
-                            label = title,
-                            selected = id == activeProfileId,
-                        ) {
-                            expanded = false
-                            onSelectProfile(id)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CompactDropdownOptionRow(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
-        color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-        } else {
-            Color.Transparent
-        },
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 34.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (selected) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (selected) {
-                Spacer(modifier = Modifier.width(8.dp))
-                Icon(
-                    imageVector = Icons.Default.Check,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(15.dp),
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun AiReplySuggestionCard(
-    aiContextProfiles: List<AiContextProfile>,
-    activeProfileId: String,
-    activeProfileTitle: String,
-    intentionPresets: List<CallIntentionPreset>,
-    activeIntention: String,
-    activeIntentionId: String?,
-    suggestions: List<ReplySuggestion>,
-    suggestionHistory: List<SuggestionTurnGroup>,
-    isSuggesting: Boolean,
-    suggestionError: String?,
-    suggestionLanguage: AiSuggestionLanguage,
-    suggestionTone: AiSuggestionTone,
-    aiSuggestionsEnabled: Boolean,
-    expanded: Boolean,
-    onExpandedChange: (Boolean) -> Unit,
-    isTranslating: Boolean,
-    canSuggest: Boolean,
-    onSelectAiContextProfile: (String) -> Unit,
-    onSelectAiSuggestionTone: (AiSuggestionTone) -> Unit,
-    onSelectIntentionPreset: (CallIntentionPreset) -> Unit,
-    onClearIntention: () -> Unit,
-    onOpenIntentionSheet: () -> Unit,
-    onRequestSuggestion: () -> Unit,
-    onToggleAiSuggestions: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val suggestionListState = rememberLazyListState()
-
-    val displayGroups = remember(suggestionHistory, suggestions) {
-        if (suggestionHistory.isNotEmpty()) {
-            suggestionHistory
-        } else if (suggestions.isNotEmpty()) {
-            listOf(
-                SuggestionTurnGroup(
-                    id = "latest",
-                    triggerPrompt = "Suggested reply",
-                    suggestions = suggestions,
-                ),
-            )
-        } else {
-            emptyList()
-        }
-    }
-
-    LaunchedEffect(
-        displayGroups.size,
-        displayGroups.lastOrNull()?.suggestions?.size,
-        expanded,
-        aiSuggestionsEnabled,
-    ) {
-        if (aiSuggestionsEnabled && expanded && displayGroups.isNotEmpty()) {
-            suggestionListState.animateScrollToItem(displayGroups.lastIndex)
-        }
-    }
-
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        tonalElevation = 0.dp,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(if (aiSuggestionsEnabled && expanded) Modifier.fillMaxSize() else Modifier)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Box(modifier = Modifier.weight(1f)) {
-                    AiContextAndToneDropdownChip(
-                        profiles = aiContextProfiles,
-                        activeProfileId = activeProfileId,
-                        activeProfileTitle = activeProfileTitle,
-                        selectedTone = suggestionTone,
-                        intentionPresets = intentionPresets,
-                        activeIntention = activeIntention,
-                        activeIntentionId = activeIntentionId,
-                        includeIntentionsInDropdown = true,
-                        onSelectProfile = onSelectAiContextProfile,
-                        onSelectTone = onSelectAiSuggestionTone,
-                        onSelectIntentionPreset = onSelectIntentionPreset,
-                        onClearIntention = onClearIntention,
-                        onOpenIntentionSheet = onOpenIntentionSheet,
-                    )
-                }
-
-                if (aiSuggestionsEnabled) {
-                    Surface(
-                        onClick = onRequestSuggestion,
-                        enabled = canSuggest,
-                        shape = RoundedCornerShape(50),
-                        color = if (canSuggest) {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.45f)
-                        },
-                        modifier = Modifier.height(32.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(horizontal = 10.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = "Generate reply suggestion",
-                                tint = if (canSuggest) {
-                                    MaterialTheme.colorScheme.onSurface
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                },
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Text(
-                                text = "Suggest",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (canSuggest) {
-                                    MaterialTheme.colorScheme.onSurface
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                },
-                                softWrap = false,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-
-                    Surface(
-                        onClick = { onToggleAiSuggestions(false) },
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
-                        modifier = Modifier.height(32.dp),
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                        ) {
-                            Text(
-                                text = "On",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary,
-                                softWrap = false,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-
-                    IconButton(
-                        onClick = { onExpandedChange(!expanded) },
-                        modifier = Modifier.size(32.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                            contentDescription = if (expanded) "Collapse suggestions" else "Expand suggestions",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                } else {
-                    Surface(
-                        onClick = {
-                            onExpandedChange(true)
-                            onToggleAiSuggestions(true)
-                        },
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
-                        modifier = Modifier.height(32.dp),
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                        ) {
-                            Text(
-                                text = "Turn On",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary,
-                                softWrap = false,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (aiSuggestionsEnabled && expanded) {
-                if (isSuggesting) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        LoadingIndicator(modifier = Modifier.size(16.dp))
-                        Text(
-                            text = if (displayGroups.isEmpty()) "Thinking..." else "Updating...",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-
-                if (!isSuggesting && (suggestionError != null)) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = suggestionError,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                if (displayGroups.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = when {
-                                isSuggesting -> "Generating reply ideas..."
-                                isTranslating ->
-                                    "AI Reply is active — replies for each caller sentence appear here, or tap Suggest now."
-                                else ->
-                                    "AI Reply is active — tap Suggest now or turn on Live Translate."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        state = suggestionListState,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        items(displayGroups, key = { (id) -> id }) { (_, triggerPrompt, groupSuggestions) ->
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(
-                                    text = when {
-                                        (triggerPrompt == "Call opening") ||
-                                            triggerPrompt.startsWith("Opening · ") ->
-                                            triggerPrompt
-                                        else -> "Caller: \"$triggerPrompt\""
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.secondary,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                groupSuggestions.forEach { item ->
-                                    SuggestionItemCard(
-                                        item = item,
-                                        suggestionLanguage = suggestionLanguage,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun formatDuration(totalSeconds: Long): String {
-    val minutes = totalSeconds / 60
-    val seconds = totalSeconds % 60
-    return "%02d:%02d".format(minutes, seconds)
-}
