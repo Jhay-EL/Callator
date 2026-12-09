@@ -12,8 +12,6 @@ import androidx.core.content.ContextCompat
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.RandomAccessFile
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -242,30 +240,11 @@ class CallRecorder(private val context: Context) {
             sampleRate: Int = SAMPLE_RATE_HZ,
             channels: Int = CHANNELS,
             bitsPerSample: Int = BITS_PER_SAMPLE,
-        ): ByteArray {
-            val byteRate = (sampleRate * channels * bitsPerSample) / 8
-            val blockAlign = ((channels * bitsPerSample) / 8).toShort()
-            val riffChunkSize = (36L + pcmDataSize).toInt()
-            val dataSize = pcmDataSize.toInt()
-
-            return ByteBuffer.allocate(44)
-                .order(ByteOrder.LITTLE_ENDIAN)
-                .apply {
-                    put("RIFF".toByteArray(Charsets.US_ASCII))
-                    putInt(riffChunkSize)
-                    put("WAVE".toByteArray(Charsets.US_ASCII))
-                    put("fmt ".toByteArray(Charsets.US_ASCII))
-                    putInt(16) // PCM fmt chunk size
-                    putShort(1.toShort()) // AudioFormat = 1 (PCM)
-                    putShort(channels.toShort())
-                    putInt(sampleRate)
-                    putInt(byteRate)
-                    putShort(blockAlign)
-                    putShort(bitsPerSample.toShort())
-                    put("data".toByteArray(Charsets.US_ASCII))
-                    putInt(dataSize)
-                }
-                .array()
-        }
+        ): ByteArray = PcmAudioUtils.buildWavHeader(
+            pcmDataSize = pcmDataSize,
+            sampleRate = sampleRate,
+            channels = channels,
+            bitsPerSample = bitsPerSample,
+        )
     }
 }

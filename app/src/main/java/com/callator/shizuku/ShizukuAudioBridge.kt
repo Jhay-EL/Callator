@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import com.callator.BuildConfig
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -16,7 +17,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import rikka.shizuku.Shizuku
+import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 
 enum class ShizukuStatus {
@@ -25,6 +30,11 @@ enum class ShizukuStatus {
     PERMISSION_REQUIRED,
     READY
 }
+
+data class EdgeGalleryModelCandidate(
+    val path: String,
+    val sizeBytes: Long,
+)
 
 /**
  * Manages Shizuku lifecycle, permission checks, and streaming 16kHz PCM audio
@@ -43,6 +53,7 @@ class ShizukuAudioBridge(private val context: Context) {
     private var readJob: Job? = null
     private var readPipe: ParcelFileDescriptor? = null
     private var pendingCapture: PendingCapture? = null
+    private val pendingServiceWaiters = mutableListOf<CompletableDeferred<ICallerAudioService?>>()
 
     private data class PendingCapture(
         val audioSource: Int,
@@ -57,7 +68,7 @@ class ShizukuAudioBridge(private val context: Context) {
         .processNameSuffix("caller_audio")
         .tag("CallatorAudioUserService")
         .debuggable(BuildConfig.DEBUG)
-        .version(3)
+        .version(4)
 
     private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
         refreshStatus()
@@ -89,27 +100,36 @@ class ShizukuAudioBridge(private val context: Context) {
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             if ((binder == null) || !binder.pingBinder()) {
+                val waiters: List<CompletableDeferred<ICallerAudioService?>>
                 val capture = synchronized(bridgeLock) {
                     isBinding = false
+                    waiters = pendingServiceWaiters.toList().also { pendingServiceWaiters.clear() }
                     pendingCapture.also { pendingCapture = null }
                 }
+                waiters.forEach { it.complete(null) }
                 capture?.onError("Shizuku UserService binder died")
                 return
             }
             val service = ICallerAudioService.Stub.asInterface(binder)
+            val waiters: List<CompletableDeferred<ICallerAudioService?>>
             val capture = synchronized(bridgeLock) {
                 isBinding = false
                 remoteService = service
+                waiters = pendingServiceWaiters.toList().also { pendingServiceWaiters.clear() }
                 pendingCapture.also { pendingCapture = null }
             }
+            waiters.forEach { it.complete(service) }
             capture?.let { startStreamWithService(service, it) }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
+            val waiters: List<CompletableDeferred<ICallerAudioService?>>
             synchronized(bridgeLock) {
                 remoteService = null
                 isBinding = false
+                waiters = pendingServiceWaiters.toList().also { pendingServiceWaiters.clear() }
             }
+            waiters.forEach { it.complete(null) }
         }
     }
 
@@ -297,6 +317,134 @@ class ShizukuAudioBridge(private val context: Context) {
             serviceToStop?.stopCapture()
         } catch (_: Throwable) {
         }
+    }
+
+    suspend fun findEdgeGalleryGemma4Model(): EdgeGalleryModelCandidate? = withContext(Dispatchers.IO) {
+        val service = awaitReadyService() ?: return@withContext null
+        val encoded = runCatching { service.findEdgeGalleryGemma4Model() }.getOrNull() ?: return@withContext null
+        val sep = encoded.lastIndexOf('|')
+        if (sep <= 0) return@withContext null
+        val path = encoded.substring(0, sep)
+        val size = encoded.substring(sep + 1).toLongOrNull() ?: return@withContext null
+        EdgeGalleryModelCandidate(path = path, sizeBytes = size)
+    }
+
+    suspend fun importModelFromPath(
+        sourcePath: String,
+        destinationFile: File,
+        expectedTotalBytes: Long,
+        onProgress: (Long, Long) -> Unit,
+    ): Result<File> = withContext(Dispatchers.IO) {
+        val service = awaitReadyService()
+            ?: return@withContext Result.failure(IllegalStateException("Shizuku service is not ready"))
+
+        val parent = destinationFile.parentFile
+        if ((parent != null) && !parent.exists() && !parent.mkdirs()) {
+            return@withContext Result.failure(IOException("Unable to create local model directory"))
+        }
+
+        val pipe = try {
+            ParcelFileDescriptor.createPipe()
+        } catch (t: Throwable) {
+            return@withContext Result.failure(t)
+        }
+        val readEnd = pipe[0]
+        val writeEnd = pipe[1]
+
+        val startErr = try {
+            service.copyFileToPipe(sourcePath, writeEnd)
+        } catch (t: Throwable) {
+            "Shizuku copyFileToPipe failed: ${t.message}"
+        } finally {
+            try {
+                writeEnd.close()
+            } catch (_: IOException) {
+            }
+        }
+        if (startErr != null) {
+            try {
+                readEnd.close()
+            } catch (_: IOException) {
+            }
+            return@withContext Result.failure(IOException(startErr))
+        }
+
+        val partFile = File(destinationFile.parentFile, "${destinationFile.name}.part")
+        return@withContext try {
+            var copied = 0L
+            var lastReported = 0L
+            val buffer = ByteArray(256 * 1024)
+            ParcelFileDescriptor.AutoCloseInputStream(readEnd).use { input ->
+                FileOutputStream(partFile).use { output ->
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        output.write(buffer, 0, read)
+                        copied += read
+                        if ((copied - lastReported) >= (4L * 1024L * 1024L)) {
+                            lastReported = copied
+                            onProgress(copied, expectedTotalBytes)
+                        }
+                    }
+                    output.flush()
+                }
+            }
+            onProgress(copied, expectedTotalBytes)
+            if (copied <= 0L || ((expectedTotalBytes > 0L) && (copied != expectedTotalBytes))) {
+                partFile.delete()
+                Result.failure(
+                    IOException("Incomplete Edge Gallery copy ($copied / $expectedTotalBytes bytes)"),
+                )
+            } else {
+                if (destinationFile.exists()) {
+                    destinationFile.delete()
+                }
+                if (!partFile.renameTo(destinationFile)) {
+                    partFile.copyTo(destinationFile, overwrite = true)
+                    partFile.delete()
+                }
+                Result.success(destinationFile)
+            }
+        } catch (t: Throwable) {
+            partFile.delete()
+            Result.failure(t)
+        }
+    }
+
+    private suspend fun awaitReadyService(timeoutMs: Long = 5_000L): ICallerAudioService? {
+        if (refreshStatus() != ShizukuStatus.READY) return null
+        val waiter = CompletableDeferred<ICallerAudioService?>()
+        var shouldBind = false
+        synchronized(bridgeLock) {
+            val existing = remoteService
+            if ((existing != null) && existing.asBinder().pingBinder()) {
+                return existing
+            }
+            pendingServiceWaiters.add(waiter)
+            if (!isBinding) {
+                isBinding = true
+                shouldBind = true
+            }
+        }
+        if (shouldBind) {
+            val started = runCatching {
+                Shizuku.bindUserService(userServiceArgs, serviceConnection)
+            }.isSuccess
+            if (!started) {
+                synchronized(bridgeLock) {
+                    isBinding = false
+                    pendingServiceWaiters.remove(waiter)
+                }
+                waiter.complete(null)
+            }
+        }
+        val result = withTimeoutOrNull(timeoutMs) { waiter.await() }
+        if (result == null) {
+            synchronized(bridgeLock) {
+                pendingServiceWaiters.remove(waiter)
+            }
+        }
+        return result
     }
 
     @Suppress("unused")

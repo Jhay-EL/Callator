@@ -1,5 +1,7 @@
 package com.callator.audio
 
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -37,4 +39,59 @@ object PcmAudioUtils {
      * Computes root-mean-square amplitude over 16-bit little-endian mono PCM audio.
      */
     fun computePcm16Rms(pcmBytes: ByteArray): Double = computePcm16Stats(pcmBytes).rms
+
+    /**
+     * Builds a 44-byte RIFF/WAVE PCM16 header for the supplied byte payload length.
+     */
+    fun buildWavHeader(
+        pcmDataSize: Long,
+        sampleRate: Int = 16_000,
+        channels: Int = 1,
+        bitsPerSample: Int = 16,
+    ): ByteArray {
+        val byteRate = (sampleRate * channels * bitsPerSample) / 8
+        val blockAlign = ((channels * bitsPerSample) / 8).toShort()
+        val riffChunkSize = (36L + pcmDataSize).toInt()
+        val dataSize = pcmDataSize.toInt()
+
+        return ByteBuffer.allocate(44)
+            .order(ByteOrder.LITTLE_ENDIAN)
+            .apply {
+                put("RIFF".toByteArray(Charsets.US_ASCII))
+                putInt(riffChunkSize)
+                put("WAVE".toByteArray(Charsets.US_ASCII))
+                put("fmt ".toByteArray(Charsets.US_ASCII))
+                putInt(16)
+                putShort(1.toShort())
+                putShort(channels.toShort())
+                putInt(sampleRate)
+                putInt(byteRate)
+                putShort(blockAlign)
+                putShort(bitsPerSample.toShort())
+                put("data".toByteArray(Charsets.US_ASCII))
+                putInt(dataSize)
+            }
+            .array()
+    }
+
+    /**
+     * Wraps 16-bit little-endian mono PCM bytes in a complete 44-byte WAV container.
+     */
+    fun wrapPcm16AsWav(
+        pcmBytes: ByteArray,
+        sampleRate: Int = 16_000,
+        channels: Int = 1,
+        bitsPerSample: Int = 16,
+    ): ByteArray {
+        val header = buildWavHeader(
+            pcmDataSize = pcmBytes.size.toLong(),
+            sampleRate = sampleRate,
+            channels = channels,
+            bitsPerSample = bitsPerSample,
+        )
+        return ByteArray(header.size + pcmBytes.size).apply {
+            System.arraycopy(header, 0, this, 0, header.size)
+            System.arraycopy(pcmBytes, 0, this, header.size, pcmBytes.size)
+        }
+    }
 }

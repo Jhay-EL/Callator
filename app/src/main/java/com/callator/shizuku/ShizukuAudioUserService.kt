@@ -12,6 +12,8 @@ import android.os.Process
 import android.util.Log
 import androidx.annotation.Keep
 import androidx.annotation.RequiresApi
+import java.io.File
+import java.io.FileInputStream
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.system.exitProcess
@@ -214,6 +216,94 @@ class ShizukuAudioUserService(private val serviceContext: Context?) : ICallerAud
         captureThread = null
     }
 
+    override fun findEdgeGalleryGemma4Model(): String? {
+        val candidates = mutableListOf<File>()
+        val visited = HashSet<String>()
+        for (rootPath in EDGE_GALLERY_SEARCH_ROOTS) {
+            val root = File(rootPath)
+            if (!root.exists() || !root.isDirectory) continue
+            collectGemma4Models(root, depth = 0, visited = visited, out = candidates)
+        }
+        val best = candidates.maxWithOrNull(
+            compareBy<File>(
+                { !it.name.lowercase().contains("uncompiled") && !it.name.lowercase().contains("tensor") },
+                { it.length() },
+            ),
+        ) ?: return null
+        return "${best.absolutePath}|${best.length()}"
+    }
+
+    override fun copyFileToPipe(sourcePath: String?, writePipe: ParcelFileDescriptor?): String? {
+        if (writePipe == null) return "Write pipe is null"
+        if (sourcePath.isNullOrBlank()) {
+            safeClose(writePipe)
+            return "Source model path is empty"
+        }
+        val file = File(sourcePath)
+        val canonical = runCatching { file.canonicalPath }.getOrNull()
+        val allowed = canonical != null && (
+            canonical.startsWith("/storage/emulated/") ||
+                canonical.startsWith("/sdcard/")
+            )
+        if (!allowed || !file.exists() || !file.isFile || !file.canRead()) {
+            safeClose(writePipe)
+            return "Model file is unreadable at $sourcePath"
+        }
+
+        val input = try {
+            FileInputStream(file)
+        } catch (t: Throwable) {
+            safeClose(writePipe)
+            return "Failed to open model file: ${t.message}"
+        }
+
+        val output = ParcelFileDescriptor.AutoCloseOutputStream(writePipe)
+        Thread(
+            {
+                val buf = ByteArray(MODEL_COPY_BUFFER_BYTES)
+                try {
+                    input.use { src ->
+                        output.use { dst ->
+                            while (true) {
+                                val read = src.read(buf)
+                                if (read <= 0) break
+                                dst.write(buf, 0, read)
+                            }
+                            dst.flush()
+                        }
+                    }
+                } catch (_: IOException) {
+                }
+            },
+            "ShizukuModelCopyThread",
+        ).apply { isDaemon = true }.start()
+        return null
+    }
+
+    private fun collectGemma4Models(
+        dir: File,
+        depth: Int,
+        visited: MutableSet<String>,
+        out: MutableList<File>,
+    ) {
+        if (depth > MAX_SEARCH_DEPTH) return
+        val canonical = runCatching { dir.canonicalPath }.getOrNull() ?: return
+        if (!visited.add(canonical)) return
+        val entries = dir.listFiles() ?: return
+        for (entry in entries) {
+            if (entry.isDirectory) {
+                collectGemma4Models(entry, depth + 1, visited, out)
+            } else if (entry.isFile && entry.canRead()) {
+                val lower = entry.name.lowercase()
+                val isGemma4 = lower.endsWith(".litertlm") &&
+                    (lower.contains("gemma-4-e2b") || lower.contains("gemma4") || lower.contains("gemma_4"))
+                if (isGemma4 && (entry.length() >= MIN_MODEL_BYTES)) {
+                    out.add(entry)
+                }
+            }
+        }
+    }
+
     override fun destroy() {
         stopCapture()
         exitProcess(0)
@@ -266,5 +356,14 @@ class ShizukuAudioUserService(private val serviceContext: Context?) : ICallerAud
         const val SAMPLE_RATE_HZ = 16_000
         // 20ms at 16kHz, 16-bit mono = 640 bytes
         const val FRAME_BYTES = 640
+        const val MODEL_COPY_BUFFER_BYTES = 256 * 1024
+        const val MAX_SEARCH_DEPTH = 4
+        const val MIN_MODEL_BYTES = 100L * 1024L * 1024L
+        val EDGE_GALLERY_SEARCH_ROOTS = listOf(
+            "/storage/emulated/0/Android/data/com.google.ai.edge.gallery/files",
+            "/sdcard/Android/data/com.google.ai.edge.gallery/files",
+            "/storage/emulated/0/Download",
+            "/sdcard/Download",
+        )
     }
 }

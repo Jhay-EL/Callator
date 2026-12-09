@@ -59,6 +59,7 @@ dependencies {
     implementation(libs.mlkit.genai.prompt)
     implementation(libs.mlkit.genai.speech.recognition)
     implementation(libs.mlkit.translate)
+    implementation(libs.litertlm.android)
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
 
