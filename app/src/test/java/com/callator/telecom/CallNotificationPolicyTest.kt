@@ -1,5 +1,6 @@
 package com.callator.telecom
 
+import android.app.NotificationManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -102,6 +103,30 @@ class CallNotificationPolicyTest {
         assertEquals(
             "Calling...",
             CallNotificationHelper.buildOngoingStatusSubtitle(snapshot.copy(status = CallUiStatus.DIALING)),
+        )
+    }
+
+    @Test
+    fun `auto launch of incoming activity is suppressed when DND or Modes is active`() {
+        assertTrue(
+            CallatorInCallService.shouldAutoLaunchIncomingActivity(
+                NotificationManager.INTERRUPTION_FILTER_ALL,
+            ),
+        )
+        assertFalse(
+            CallatorInCallService.shouldAutoLaunchIncomingActivity(
+                NotificationManager.INTERRUPTION_FILTER_PRIORITY,
+            ),
+        )
+        assertFalse(
+            CallatorInCallService.shouldAutoLaunchIncomingActivity(
+                NotificationManager.INTERRUPTION_FILTER_NONE,
+            ),
+        )
+        assertFalse(
+            CallatorInCallService.shouldAutoLaunchIncomingActivity(
+                NotificationManager.INTERRUPTION_FILTER_ALARMS,
+            ),
         )
     }
 }

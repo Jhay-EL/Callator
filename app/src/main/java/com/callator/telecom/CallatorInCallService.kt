@@ -1,6 +1,7 @@
 package com.callator.telecom
 
 import android.app.KeyguardManager
+import android.app.NotificationManager
 import android.content.Intent
 import android.os.Build
 import android.os.Handler
@@ -21,10 +22,6 @@ class CallatorInCallService : InCallService() {
     private val callRepository: CallRepository
         get() = (application as CallatorApplication).callRepository
 
-    private val settingsRepository
-        get() = (application as CallatorApplication).settingsRepository
-
-    private lateinit var ringtonePlayer: CallRingtonePlayer
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingIncomingNotificationRunnable: Runnable? = null
 
@@ -50,13 +47,11 @@ class CallatorInCallService : InCallService() {
 
     override fun onCreate() {
         super.onCreate()
-        ringtonePlayer = CallRingtonePlayer(this)
         callRepository.attachInCallService(this)
     }
 
     override fun onDestroy() {
         cancelPendingIncomingNotification()
-        ringtonePlayer.stop()
         CallNotificationHelper.cancelAllCallNotifications(this)
         callRepository.attachInCallService(null)
         super.onDestroy()
@@ -76,26 +71,28 @@ class CallatorInCallService : InCallService() {
             (isIncomingCall(call, state) && (state == Call.STATE_NEW))
 
         if (isIncomingRinging) {
-            if (CallRepository.isRingingCallState(state)) {
-                ringtonePlayer.startRinging(settingsRepository.settings.value)
+            val interruptionFilter = getSystemService(NotificationManager::class.java)
+                ?.currentInterruptionFilter
+                ?: NotificationManager.INTERRUPTION_FILTER_ALL
+            if (shouldAutoLaunchIncomingActivity(interruptionFilter)) {
+                launchInCallActivity()
+                scheduleOrShowIncomingNotification(call)
+            } else {
+                // When Do Not Disturb / Samsung Modes & Routines is active, avoid waking the
+                // screen via direct startActivity(). Let Android's CallStyle fullScreenIntent
+                // evaluate DND & Mode contact exceptions natively.
+                cancelPendingIncomingNotification()
+                CallNotificationHelper.showIncomingCallNotification(this, call)
             }
-            launchInCallActivity()
-            scheduleOrShowIncomingNotification(call)
         } else {
             syncCallAlerts(call, state)
             launchInCallActivity()
         }
     }
 
-    override fun onSilenceRinger() {
-        super.onSilenceRinger()
-        ringtonePlayer.stop()
-    }
-
     override fun onCallRemoved(call: Call) {
         runCatching { call.unregisterCallback(callCallback) }
         cancelPendingIncomingNotification()
-        ringtonePlayer.stop()
         CallNotificationHelper.cancelAllCallNotifications(this)
         callRepository.onCallRemoved(call)
         super.onCallRemoved(call)
@@ -152,7 +149,6 @@ class CallatorInCallService : InCallService() {
     private fun syncCallAlerts(call: Call, state: Int) {
         when {
             CallRepository.isRingingCallState(state) -> {
-                ringtonePlayer.startRinging(settingsRepository.settings.value)
                 if (CallNotificationHelper.isInCallUiVisible) {
                     cancelPendingIncomingNotification()
                     CallNotificationHelper.cancelIncomingCallNotification(this)
@@ -163,12 +159,10 @@ class CallatorInCallService : InCallService() {
 
             (state == Call.STATE_DISCONNECTED) || (state == Call.STATE_DISCONNECTING) -> {
                 cancelPendingIncomingNotification()
-                ringtonePlayer.stop()
                 CallNotificationHelper.cancelAllCallNotifications(this)
             }
 
             else -> {
-                ringtonePlayer.stop()
                 if (isIncomingCall(call, state) && (state == Call.STATE_NEW)) {
                     if (CallNotificationHelper.isInCallUiVisible) {
                         cancelPendingIncomingNotification()
@@ -223,6 +217,10 @@ class CallatorInCallService : InCallService() {
             isInteractive: Boolean,
         ): Boolean {
             return !keyguardLocked && isInteractive
+        }
+
+        internal fun shouldAutoLaunchIncomingActivity(interruptionFilter: Int): Boolean {
+            return interruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL
         }
     }
 }

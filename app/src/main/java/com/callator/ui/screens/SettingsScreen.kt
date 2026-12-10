@@ -1,5 +1,7 @@
 package com.callator.ui.screens
 
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -64,6 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -237,19 +240,7 @@ private fun SettingsRootPage(
         CallAudioSourceOption.VOICE_CALL -> "VOICE_CALL · Fallback"
     }
 
-    val ringtoneSummary = buildString {
-        append(
-            when (settings.ringtoneMode) {
-                RingtoneMode.SYSTEM_DEFAULT -> "System Default"
-                RingtoneMode.CUSTOM ->
-                    settings.customRingtoneTitle.ifBlank { "Custom Ringtone" }
-                RingtoneMode.SILENT -> "Silent"
-            },
-        )
-        if (settings.vibrateOnRing) {
-            append(" · Vibrate")
-        }
-    }
+    val ringtoneSummary = "Managed by system · Modes & DND"
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -716,12 +707,10 @@ private fun RingtoneSubPage(
     onStopPreview: () -> Unit,
     onToggleVibrateOnRing: (Boolean) -> Unit,
 ) {
+    val context = LocalContext.current
     DisposableEffect(Unit) {
         onDispose { onStopPreview() }
     }
-
-    val modes = RingtoneMode.entries
-    val canPreview = settings.ringtoneMode != RingtoneMode.SILENT
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -729,100 +718,64 @@ private fun RingtoneSubPage(
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         item {
-            OneUiSettingsGroup("Ringtone Sound") {
-                modes.forEachIndexed { index, mode ->
-                    if (index > 0) OneUiSettingsDivider()
-                    val subtitle = if (
-                        (mode == RingtoneMode.CUSTOM) &&
-                        settings.customRingtoneTitle.isNotBlank()
-                    ) {
-                        "Selected: ${settings.customRingtoneTitle}"
-                    } else {
-                        mode.description
-                    }
-                    SettingsRadioRow(
-                        title = mode.shortLabel,
-                        subtitle = subtitle,
-                        selected = settings.ringtoneMode == mode,
-                        enabled = true,
-                    ) {
-                        onStopPreview()
-                        if ((mode == RingtoneMode.CUSTOM) && settings.customRingtoneUri.isBlank()) {
-                            onPickCustomRingtone()
-                        } else {
-                            onSelectRingtoneMode(mode)
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 shape = RoundedCornerShape(26.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.NotificationsActive,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Text(
+                            text = "Managed by System",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    Text(
+                        text = "Incoming call ringtones and vibration are handled by Android Telecom so your phone profiles, Samsung Modes & Routines, and Do Not Disturb contact rules work natively.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     FilledTonalButton(
                         onClick = {
-                            onStopPreview()
-                            onPickCustomRingtone()
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_SOUND_SETTINGS).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    },
+                                )
+                            }
                         },
                         colors = ButtonDefaults.filledTonalButtonColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                             contentColor = MaterialTheme.colorScheme.onSurface,
                         ),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
                         Icon(
                             imageVector = Icons.Default.MusicNote,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp),
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Pick Ringtone")
-                    }
-
-                    FilledTonalButton(
-                        onClick = onTogglePreview,
-                        enabled = canPreview,
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.45f),
-                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                        ),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(
-                            imageVector = if (isPreviewPlaying) Icons.Default.Stop else Icons.Default.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (isPreviewPlaying) "Stop" else "Preview")
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Open Sound & Vibration Settings")
                     }
                 }
-            }
-        }
-
-        item {
-            OneUiSettingsGroup("Vibration") {
-                SettingsSwitchRow(
-                    icon = Icons.Default.Vibration,
-                    iconTint = MaterialTheme.colorScheme.primary,
-                    title = "Vibrate on incoming call",
-                    subtitle = "Vibrate along with ringtone when ringer is not silent",
-                    checked = settings.vibrateOnRing,
-                    onCheckedChange = onToggleVibrateOnRing,
-                )
             }
         }
     }

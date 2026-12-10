@@ -151,6 +151,7 @@ object CallNotificationHelper {
                 .setAutoCancel(false)
                 .setOnlyAlertOnce(true)
                 .setContentIntent(fullScreenPendingIntent)
+                .addPerson(person)
                 .setStyle(
                     NotificationCompat.CallStyle.forIncomingCall(
                         person,
@@ -324,10 +325,13 @@ object CallNotificationHelper {
                 null
             })
             ?: number
-        val person = Person.Builder()
+        val personBuilder = Person.Builder()
             .setName(displayName)
             .setImportant(true)
-            .build()
+        if (number != "Unknown") {
+            personBuilder.setUri("tel:$number")
+        }
+        val person = personBuilder.build()
         return CallerMeta(number = number, displayName = displayName, person = person)
     }
 
