@@ -107,6 +107,7 @@ import com.callator.data.RingtoneMode
 import com.callator.network.Gemma4ModelStatus
 import com.callator.network.OnDeviceAiStatus
 import com.callator.network.OnDeviceLocalStatus
+import com.callator.telecom.CallNotificationHelper
 import com.callator.telecom.CallRingtonePlayer
 import com.callator.telecom.DefaultDialerHelper
 import com.callator.telecom.RecentCallItem
@@ -134,6 +135,7 @@ private enum class MainDestination {
 class MainActivity : ComponentActivity() {
 
     private var initialDialNumber by mutableStateOf("")
+    private var openRecentsRequestCount by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -141,7 +143,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
-        extractDialNumber(intent)
+        handleIncomingIntent(intent)
 
         val app = application as CallatorApplication
         setContent {
@@ -149,6 +151,7 @@ class MainActivity : ComponentActivity() {
                 DialerMainScreen(
                     app = app,
                     initialNumber = initialDialNumber,
+                    openRecentsRequestCount = openRecentsRequestCount,
                 ) { initialDialNumber = "" }
             }
         }
@@ -156,14 +159,25 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        extractDialNumber(intent)
+        handleIncomingIntent(intent)
     }
 
-    private fun extractDialNumber(intent: Intent?) {
+    private fun handleIncomingIntent(intent: Intent?) {
         val data = intent?.data
         if (data?.scheme == "tel") {
             initialDialNumber = data.schemeSpecificPart.orEmpty()
         }
+        val shouldOpenRecents = (intent?.action == ACTION_OPEN_RECENTS) ||
+            (intent?.getBooleanExtra(EXTRA_OPEN_RECENTS, false) == true)
+        if (shouldOpenRecents) {
+            CallNotificationHelper.clearMissedCallsInTelecom(this)
+            openRecentsRequestCount += 1
+        }
+    }
+
+    companion object {
+        const val ACTION_OPEN_RECENTS = "com.callator.ui.ACTION_OPEN_RECENTS"
+        const val EXTRA_OPEN_RECENTS = "com.callator.ui.EXTRA_OPEN_RECENTS"
     }
 }
 
@@ -177,6 +191,7 @@ private data class NavItem(
 private fun DialerMainScreen(
     app: CallatorApplication,
     initialNumber: String,
+    openRecentsRequestCount: Int,
     onClearInitialNumber: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -260,6 +275,24 @@ private fun DialerMainScreen(
             isSearchOpen = false
             searchQuery = ""
             onClearInitialNumber()
+        }
+    }
+
+    LaunchedEffect(openRecentsRequestCount) {
+        if (openRecentsRequestCount > 0) {
+            selectedTab = 1
+            mainDestination = MainDestination.Tabs
+            settingsPage = SettingsPage.Root
+            isSearchOpen = false
+            searchQuery = ""
+            inspectedContact = null
+            CallNotificationHelper.clearMissedCallsInTelecom(context)
+        }
+    }
+
+    LaunchedEffect(selectedTab, mainDestination) {
+        if ((mainDestination == MainDestination.Tabs) && (selectedTab == 1)) {
+            CallNotificationHelper.clearMissedCallsInTelecom(context)
         }
     }
 

@@ -1,6 +1,7 @@
 package com.callator.telecom
 
 import android.app.NotificationManager
+import android.telecom.DisconnectCause
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -127,6 +128,43 @@ class CallNotificationPolicyTest {
             CallatorInCallService.shouldAutoLaunchIncomingActivity(
                 NotificationManager.INTERRUPTION_FILTER_ALARMS,
             ),
+        )
+    }
+
+    @Test
+    fun `missed disconnect cause detection only matches MISSED`() {
+        assertTrue(CallatorInCallService.isMissedDisconnectCause(DisconnectCause.MISSED))
+        assertFalse(CallatorInCallService.isMissedDisconnectCause(DisconnectCause.LOCAL))
+        assertFalse(CallatorInCallService.isMissedDisconnectCause(DisconnectCause.REMOTE))
+        assertFalse(CallatorInCallService.isMissedDisconnectCause(DisconnectCause.REJECTED))
+        assertFalse(CallatorInCallService.isMissedDisconnectCause(null))
+    }
+
+    @Test
+    fun `missed call notification copy formats single and multiple missed calls`() {
+        assertEquals(
+            "Missed call" to "Alice",
+            CallNotificationHelper.buildMissedCallNotificationCopy(1, "Alice", "+15551234567"),
+        )
+        assertEquals(
+            "Missed call" to "+15551234567",
+            CallNotificationHelper.buildMissedCallNotificationCopy(1, null, "+15551234567"),
+        )
+        assertEquals(
+            "Missed call" to "Unknown caller",
+            CallNotificationHelper.buildMissedCallNotificationCopy(1, null, null),
+        )
+        assertEquals(
+            "3 missed calls" to "Latest: Alice",
+            CallNotificationHelper.buildMissedCallNotificationCopy(3, "Alice", "+15551234567"),
+        )
+        assertEquals(
+            "2 missed calls" to "Latest: +15551234567",
+            CallNotificationHelper.buildMissedCallNotificationCopy(2, null, "+15551234567"),
+        )
+        assertEquals(
+            "2 missed calls" to "Tap to view call history",
+            CallNotificationHelper.buildMissedCallNotificationCopy(2, null, "Unknown"),
         )
     }
 }

@@ -10,6 +10,7 @@ import android.os.PowerManager
 import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.CallEndpoint
+import android.telecom.DisconnectCause
 import android.telecom.InCallService
 import com.callator.CallatorApplication
 import com.callator.ui.InCallActivity
@@ -24,6 +25,7 @@ class CallatorInCallService : InCallService() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingIncomingNotificationRunnable: Runnable? = null
+    private val notifiedMissedCalls = mutableSetOf<Call>()
 
     private val callCallback = object : Call.Callback() {
         override fun onStateChanged(call: Call, state: Int) {
@@ -52,6 +54,7 @@ class CallatorInCallService : InCallService() {
 
     override fun onDestroy() {
         cancelPendingIncomingNotification()
+        notifiedMissedCalls.clear()
         CallNotificationHelper.cancelAllCallNotifications(this)
         callRepository.attachInCallService(null)
         super.onDestroy()
@@ -64,6 +67,7 @@ class CallatorInCallService : InCallService() {
 
         val state = CallRepository.callStateCompat(call)
         if (state == Call.STATE_DISCONNECTED) {
+            maybeNotifyMissedCall(call)
             return
         }
 
@@ -92,6 +96,8 @@ class CallatorInCallService : InCallService() {
 
     override fun onCallRemoved(call: Call) {
         runCatching { call.unregisterCallback(callCallback) }
+        maybeNotifyMissedCall(call)
+        notifiedMissedCalls.remove(call)
         cancelPendingIncomingNotification()
         CallNotificationHelper.cancelAllCallNotifications(this)
         callRepository.onCallRemoved(call)
@@ -158,6 +164,9 @@ class CallatorInCallService : InCallService() {
             }
 
             (state == Call.STATE_DISCONNECTED) || (state == Call.STATE_DISCONNECTING) -> {
+                if (state == Call.STATE_DISCONNECTED) {
+                    maybeNotifyMissedCall(call)
+                }
                 cancelPendingIncomingNotification()
                 CallNotificationHelper.cancelAllCallNotifications(this)
             }
@@ -178,6 +187,13 @@ class CallatorInCallService : InCallService() {
                     )
                 }
             }
+        }
+    }
+
+    private fun maybeNotifyMissedCall(call: Call) {
+        if (!notifiedMissedCalls.contains(call) && isMissedDisconnectCause(call.details?.disconnectCause?.code)) {
+            notifiedMissedCalls.add(call)
+            CallNotificationHelper.showMissedCallNotificationFromCall(this, call)
         }
     }
 
@@ -221,6 +237,10 @@ class CallatorInCallService : InCallService() {
 
         internal fun shouldAutoLaunchIncomingActivity(interruptionFilter: Int): Boolean {
             return interruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL
+        }
+
+        internal fun isMissedDisconnectCause(disconnectCauseCode: Int?): Boolean {
+            return disconnectCauseCode == DisconnectCause.MISSED
         }
     }
 }
