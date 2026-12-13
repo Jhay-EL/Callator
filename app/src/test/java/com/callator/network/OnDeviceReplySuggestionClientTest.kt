@@ -218,7 +218,7 @@ class OnDeviceReplySuggestionClientTest {
         val notepad = "Name: John Lloyd Malabanan"
         val intention1 = "calling a doctor to get a medical certificate because im sick"
 
-        // First opening call creates KV prefix cache once and invokes inference once.
+        // First opening call creates KV prefix cache once (with intention1 baked into KV cache) and invokes inference once.
         val res1 = client.generateSuggestions(
             userNotepad = notepad,
             recentTurns = emptyList(),
@@ -228,18 +228,21 @@ class OnDeviceReplySuggestionClientTest {
         )
         assertTrue(res1 is SuggestionResult.Success)
         assertEquals(1, createdCaches.size)
+        assertTrue(createdCaches[0].promptPrefix.textString.contains(intention1))
         assertEquals(1, seenRequests.size)
 
-        // Switching to a different intention reuses the SAME explicit KV prefix cache!
+        // Switching to a different intention updates the KV prefix cache cleanly.
+        val intention2 = "booking a dentist appointment"
         val res2 = client.generateSuggestions(
             userNotepad = notepad,
             recentTurns = emptyList(),
             latestTurn = TranscriptTurnInput("", ""),
-            callIntention = "booking a dentist appointment",
+            callIntention = intention2,
             isOpeningTurn = true
         )
         assertTrue(res2 is SuggestionResult.Success)
-        assertEquals(1, createdCaches.size)
+        assertEquals(2, createdCaches.size)
+        assertTrue(createdCaches[1].promptPrefix.textString.contains(intention2))
         assertEquals(2, seenRequests.size)
 
         // Switching back to intention1 hits the in-memory opening cache (no extra AICore call).
@@ -251,9 +254,10 @@ class OnDeviceReplySuggestionClientTest {
             isOpeningTurn = true
         )
         assertTrue(res1Cached is SuggestionResult.Success)
+        assertEquals(2, createdCaches.size)
         assertEquals(2, seenRequests.size)
 
-        // Manual refresh (bypassOpeningCache = true) forces fresh inference while keeping KV cache.
+        // Manual refresh (bypassOpeningCache = true) forces fresh inference and re-caches intention1.
         val res1Refreshed = client.generateSuggestions(
             userNotepad = notepad,
             recentTurns = emptyList(),
@@ -263,8 +267,20 @@ class OnDeviceReplySuggestionClientTest {
             bypassOpeningCache = true
         )
         assertTrue(res1Refreshed is SuggestionResult.Success)
-        assertEquals(1, createdCaches.size)
+        assertEquals(3, createdCaches.size)
         assertEquals(3, seenRequests.size)
+
+        // Subsequent conversational turns with intention1 reuse the KV prefix cache with 0 intention re-prefill.
+        val turnRes = client.generateSuggestions(
+            userNotepad = notepad,
+            recentTurns = emptyList(),
+            latestTurn = TranscriptTurnInput("Mi dica pure.", "Go ahead please."),
+            callIntention = intention1,
+            isOpeningTurn = false
+        )
+        assertTrue(turnRes is SuggestionResult.Success)
+        assertEquals(3, createdCaches.size)
+        assertEquals(4, seenRequests.size)
     }
 
     @Test

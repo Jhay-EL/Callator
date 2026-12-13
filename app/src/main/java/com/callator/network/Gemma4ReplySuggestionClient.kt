@@ -16,6 +16,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Generates contextual AI Reply suggestions on-device using Gemma-4-E2B (`LiteRT-LM`)
@@ -107,10 +108,11 @@ class Gemma4ReplySuggestionClient(
         }
 
         val maxOutputTokens = when (language) {
-            AiSuggestionLanguage.BILINGUAL_IT_EN -> MAX_TOKENS_BILINGUAL
+            AiSuggestionLanguage.BILINGUAL_IT_EN ->
+                if (isOpeningTurn) MAX_OPENING_TOKENS_BILINGUAL else MAX_TOKENS_BILINGUAL
             AiSuggestionLanguage.ITALIAN_ONLY,
             AiSuggestionLanguage.ENGLISH_ONLY,
-            -> MAX_TOKENS_SINGLE_LANGUAGE
+            -> if (isOpeningTurn) MAX_OPENING_TOKENS_SINGLE_LANGUAGE else MAX_TOKENS_SINGLE_LANGUAGE
         }
 
         val filterRoleReversed: (List<ReplySuggestion>) -> List<ReplySuggestion> = { list ->
@@ -154,9 +156,13 @@ class Gemma4ReplySuggestionClient(
                     val correctionPrompt = buildString {
                         append(dynamicTurnsPrompt)
                         append("\n\nCRITICAL ROLE CORRECTION: Your previous draft answered as the business/staff. ")
-                        append("YOU ARE THE CUSTOMER/CALLER requesting ")
-                        append(cleanIntention.ifBlank { "on this outgoing call" })
-                        append(". Phrase YOUR question/request to the other person.")
+                        append("YOU ARE THE FIRST-PERSON SPEAKER ('I'/'io') on this call")
+                        if (cleanIntention.isNotBlank()) {
+                            append(" (background goal: ")
+                            append(cleanIntention)
+                            append(')')
+                        }
+                        append(". Reply directly to OTHER SPEAKER JUST SAID without acting as staff.")
                     }
                     val retried = runConversationTurn(
                         engine = engine,
@@ -166,7 +172,7 @@ class Gemma4ReplySuggestionClient(
                         language = language,
                         onPartialSuggestions = safePartialCallback,
                     )
-                    if (retried != null) filterRoleReversed(retried) else emptyList()
+                    retried?.let { filterRoleReversed(it) } ?: emptyList()
                 } else {
                     safeInitial
                 }
@@ -213,13 +219,12 @@ class Gemma4ReplySuggestionClient(
                     buffer = buffer,
                     language = language,
                     aborted = aborted,
-                    onPartial = { partial ->
-                        if (partial.size >= lastEmittedCount) {
-                            lastEmittedCount = partial.size
-                            onPartialSuggestions(partial)
-                        }
-                    },
-                )
+                ) { partial ->
+                    if (partial.size >= lastEmittedCount) {
+                        lastEmittedCount = partial.size
+                        onPartialSuggestions(partial)
+                    }
+                }
                 ReplyPromptSupport.parseSuggestions(
                     rawText = buffer.toString(),
                     language = language,
@@ -233,7 +238,7 @@ class Gemma4ReplySuggestionClient(
         activeTurnJob = turnDeferred
 
         return try {
-            val suggestions = withTimeoutOrNull(INFERENCE_TIMEOUT_MS) {
+            val suggestions = withTimeoutOrNull(INFERENCE_TIMEOUT_MS.milliseconds) {
                 turnDeferred.await()
             }
             if (suggestions == null) {
@@ -271,7 +276,9 @@ class Gemma4ReplySuggestionClient(
         const val TAG = "Gemma4ReplyClient"
         const val MAX_OPENING_CACHE_ENTRIES = 8
         const val MAX_TOKENS_BILINGUAL = 96
+        const val MAX_OPENING_TOKENS_BILINGUAL = 160
         const val MAX_TOKENS_SINGLE_LANGUAGE = 64
+        const val MAX_OPENING_TOKENS_SINGLE_LANGUAGE = 96
         const val INFERENCE_TIMEOUT_MS = 12_000L
     }
 }

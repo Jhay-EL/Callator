@@ -452,12 +452,15 @@ class OnDeviceReplySuggestionClient(
 
     /**
      * Pre-warms Gemini Nano in AICore memory and pre-populates the explicit KV prefix cache
-     * for [userNotepad] and [language] before the caller finishes speaking.
+     * for [userNotepad], [language], [tone], [callDirection], and [callIntention] before the
+     * other speaker finishes talking.
      */
     fun warmupAsync(
         userNotepad: String = "",
         language: AiSuggestionLanguage = AiSuggestionLanguage.BILINGUAL_IT_EN,
         tone: AiSuggestionTone = AiSuggestionTone.BALANCED,
+        callIntention: String = "",
+        callDirection: CallDirection = CallDirection.INCOMING,
     ) {
         if ((downloadJob?.isActive == true) || suggestionMutex.isLocked) {
             return
@@ -467,6 +470,9 @@ class OnDeviceReplySuggestionClient(
                 userNotepad = userNotepad,
                 language = language,
                 tone = tone,
+                callIntention = callIntention,
+                callDirection = callDirection,
+                maxCombinedContextChars = ReplyPromptSupport.NANO_MAX_PREFIX_CONTEXT_CHARS,
             )
         } else {
             ""
@@ -517,6 +523,7 @@ class OnDeviceReplySuggestionClient(
         unifiedPrefix: String,
         cachedContextName: String?,
         language: AiSuggestionLanguage,
+        isOpeningTurn: Boolean = false,
     ): GenerateContentRequest {
         val builder = GenerateContentRequest.Builder(TextPart(dynamicTurnsPrompt))
         if (!cachedContextName.isNullOrBlank()) {
@@ -526,10 +533,11 @@ class OnDeviceReplySuggestionClient(
         }
         builder.temperature = 0.2f
         builder.maxOutputTokens = when (language) {
-            AiSuggestionLanguage.BILINGUAL_IT_EN -> MAX_TOKENS_BILINGUAL
+            AiSuggestionLanguage.BILINGUAL_IT_EN ->
+                if (isOpeningTurn) MAX_OPENING_TOKENS_BILINGUAL else MAX_TOKENS_BILINGUAL
             AiSuggestionLanguage.ITALIAN_ONLY,
             AiSuggestionLanguage.ENGLISH_ONLY,
-            -> MAX_TOKENS_SINGLE_LANGUAGE
+            -> if (isOpeningTurn) MAX_OPENING_TOKENS_SINGLE_LANGUAGE else MAX_TOKENS_SINGLE_LANGUAGE
         }
         builder.candidateCount = 1
         builder.enableThinking = false
@@ -557,6 +565,9 @@ class OnDeviceReplySuggestionClient(
             userNotepad = userNotepad,
             language = language,
             tone = tone,
+            callIntention = cleanIntention,
+            callDirection = callDirection,
+            maxCombinedContextChars = ReplyPromptSupport.NANO_MAX_PREFIX_CONTEXT_CHARS,
         )
         val openingKey = if (isOpeningTurn) {
             OpeningCacheKey(
@@ -631,6 +642,7 @@ class OnDeviceReplySuggestionClient(
                     ReplyPromptSupport.buildOpeningPrompt(
                         callIntention = cleanIntention,
                         callDirection = callDirection,
+                        includeCallContext = false,
                     )
                 } else {
                     ReplyPromptSupport.buildTurnsPrompt(
@@ -638,6 +650,7 @@ class OnDeviceReplySuggestionClient(
                         latestTurn = latestTurn,
                         callIntention = cleanIntention,
                         callDirection = callDirection,
+                        includeCallContext = false,
                     )
                 }
                 val cachedContextName = ensureExplicitPrefixCacheLocked(model, unifiedPrefix)
@@ -666,6 +679,7 @@ class OnDeviceReplySuggestionClient(
                     dynamicTurnsPrompt = dynamicTurnsPrompt,
                     cachedContextName = cachedContextName,
                     language = language,
+                    isOpeningTurn = isOpeningTurn,
                     onPartialSuggestions = safePartialCallback,
                 )
 
@@ -678,6 +692,7 @@ class OnDeviceReplySuggestionClient(
                         dynamicTurnsPrompt = dynamicTurnsPrompt,
                         cachedContextName = null,
                         language = language,
+                        isOpeningTurn = isOpeningTurn,
                         onPartialSuggestions = safePartialCallback,
                     )
                 } else {
@@ -690,9 +705,13 @@ class OnDeviceReplySuggestionClient(
                         val correctionPrompt = buildString {
                             append(dynamicTurnsPrompt)
                             append("\n\nCRITICAL ROLE CORRECTION: Your previous draft answered as the business/staff. ")
-                            append("YOU ARE THE CUSTOMER/CALLER requesting ")
-                            append(cleanIntention.ifBlank { "on this outgoing call" })
-                            append(". Phrase YOUR question/request to the other person (e.g., ask if a table/spot is available).")
+                            append("YOU ARE THE FIRST-PERSON SPEAKER ('I'/'io') on this call")
+                            if (cleanIntention.isNotBlank()) {
+                                append(" (background goal: ")
+                                append(cleanIntention)
+                                append(')')
+                            }
+                            append(". Reply directly to OTHER SPEAKER JUST SAID without acting as staff.")
                         }
                         val retried = runStreamedInference(
                             model = model,
@@ -700,6 +719,7 @@ class OnDeviceReplySuggestionClient(
                             dynamicTurnsPrompt = correctionPrompt,
                             cachedContextName = cachedContextName,
                             language = language,
+                            isOpeningTurn = isOpeningTurn,
                             onPartialSuggestions = safePartialCallback,
                         )
                         if ((retried.error == null) && !retried.timedOut) {
@@ -774,6 +794,7 @@ class OnDeviceReplySuggestionClient(
         dynamicTurnsPrompt: String,
         cachedContextName: String?,
         language: AiSuggestionLanguage,
+        isOpeningTurn: Boolean = false,
         onPartialSuggestions: (List<ReplySuggestion>) -> Unit,
     ): StreamedOutcome {
         val request = buildSuggestionRequest(
@@ -781,6 +802,7 @@ class OnDeviceReplySuggestionClient(
             unifiedPrefix = unifiedPrefix,
             cachedContextName = cachedContextName,
             language = language,
+            isOpeningTurn = isOpeningTurn,
         )
         val buffer = StringBuilder()
         var lastEmitted = emptyList<ReplySuggestion>()
@@ -1037,7 +1059,9 @@ class OnDeviceReplySuggestionClient(
         private val STATUS_TIMEOUT = 3_000.milliseconds
         private const val AICORE_TIMEOUT_COOLDOWN_MS = 2_500L
         private const val MAX_TOKENS_BILINGUAL = 104
+        private const val MAX_OPENING_TOKENS_BILINGUAL = 152
         private const val MAX_TOKENS_SINGLE_LANGUAGE = 72
+        private const val MAX_OPENING_TOKENS_SINGLE_LANGUAGE = 96
         private const val MAX_OPENING_CACHE_ENTRIES = 12
 
         internal fun buildCacheablePrefix(

@@ -146,7 +146,7 @@ fun CallIntentionSheet(
                         }
                     }
                 } else null,
-                maxLines = 3,
+                maxLines = 6,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { submitCustom() }),
                 shape = MaterialTheme.shapes.large,

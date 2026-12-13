@@ -52,9 +52,9 @@ class ReplyPromptSupportTest {
 
     @Test
     fun buildNotepadPrefixCapsLongNotesForOnDeviceContextBudget() {
-        val longNotes = "A".repeat(2000)
+        val longNotes = "A".repeat(ReplyPromptSupport.MAX_NOTEPAD_CHARS + 500)
         val prefix = ReplyPromptSupport.buildNotepadPrefix(longNotes)
-        assertEquals("USER NOTEPAD:\n" + "A".repeat(1200), prefix)
+        assertEquals("USER NOTEPAD:\n" + "A".repeat(ReplyPromptSupport.MAX_NOTEPAD_CHARS), prefix)
     }
 
     @Test
@@ -163,7 +163,8 @@ class ReplyPromptSupportTest {
 
     @Test
     fun buildOpeningAndTurnsPromptIncludeAndCapCallIntentionWithoutPollutingPrefix() {
-        val longIntention = "calling a doctor to get a medical certificate because I am sick " + "x".repeat(300)
+        val longIntention = "calling a doctor to get a medical certificate because I am sick " +
+            "x".repeat(ReplyPromptSupport.MAX_INTENTION_CHARS + 100)
         val opening = ReplyPromptSupport.buildOpeningPrompt(longIntention)
         assertTrue(opening.contains("CALL INTENTION:"))
         assertTrue(opening.contains("Opening sentence before conversation starts"))
@@ -248,6 +249,137 @@ class ReplyPromptSupportTest {
                 callDirection = CallDirection.INCOMING,
                 callIntention = "Take table bookings"
             )
+        )
+    }
+
+    @Test
+    fun kvCachedUnifiedPrefixSupports1500CharIntentionWithoutTruncatingOrRepeatingPerTurn() {
+        assertEquals(1500, ReplyPromptSupport.MAX_INTENTION_CHARS)
+
+        val detailedIntention = ("Ask the municipal office about permesso di soggiorno renewal. " +
+            "a".repeat(1500)).take(ReplyPromptSupport.MAX_INTENTION_CHARS)
+        assertTrue(detailedIntention.length > 1400)
+        assertTrue(detailedIntention.length <= ReplyPromptSupport.MAX_INTENTION_CHARS)
+
+        val longNotepad = "Name: John Lloyd Malabanan\n" + "n".repeat(3500)
+        val nanoPrefix = ReplyPromptSupport.buildUnifiedPrefix(
+            userNotepad = longNotepad,
+            language = AiSuggestionLanguage.BILINGUAL_IT_EN,
+            tone = AiSuggestionTone.BALANCED,
+            callIntention = detailedIntention,
+            callDirection = CallDirection.OUTGOING,
+            maxCombinedContextChars = ReplyPromptSupport.NANO_MAX_PREFIX_CONTEXT_CHARS,
+        )
+
+        // Full 1500-char intention is preserved intact in the KV-cached prefix along with direction.
+        assertTrue(nanoPrefix.contains("CALL DIRECTION: Outgoing call"))
+        assertTrue(nanoPrefix.contains("CALL INTENTION: $detailedIntention"))
+        // Notepad is trimmed so combined notepad + intention fits safely inside Nano's budget.
+        val notepadSection = nanoPrefix
+            .substringAfter("USER NOTEPAD:\n")
+            .substringBefore("\n\nCALL DIRECTION:")
+        assertTrue(notepadSection.length <= ReplyPromptSupport.NANO_MAX_PREFIX_CONTEXT_CHARS - detailedIntention.length)
+
+        // Dynamic per-turn prompts for Nano omit the duplicated CALL INTENTION body.
+        val openingDynamic = ReplyPromptSupport.buildOpeningPrompt(
+            callIntention = detailedIntention,
+            callDirection = CallDirection.OUTGOING,
+            includeCallContext = false,
+        )
+        assertTrue(!openingDynamic.contains("CALL INTENTION:"))
+        assertTrue(!openingDynamic.contains(detailedIntention))
+        assertTrue(openingDynamic.contains("Opening sentence before conversation starts"))
+
+        val turnsDynamic = ReplyPromptSupport.buildTurnsPrompt(
+            recentTurns = emptyList(),
+            latestTurn = TranscriptTurnInput("Mi dica pure.", "Go ahead please."),
+            callIntention = detailedIntention,
+            callDirection = CallDirection.OUTGOING,
+            includeCallContext = false,
+        )
+        assertTrue(!turnsDynamic.contains(detailedIntention))
+        assertTrue(turnsDynamic.contains("REMINDER: YOU are the requester/caller"))
+        assertTrue(turnsDynamic.contains("OTHER SPEAKER JUST SAID:"))
+    }
+
+    @Test
+    fun openingPromptsTailorTwoDistinctOptionsToDirectionNotesAndIntention() {
+        val outgoingWithIntention = ReplyPromptSupport.buildOpeningPrompt(
+            callIntention = "Book a table for 2 tonight at 20:00",
+            callDirection = CallDirection.OUTGOING,
+        )
+        assertTrue(outgoingWithIntention.contains("Provide 2 distinct, natural opening options"))
+        assertTrue(outgoingWithIntention.contains("USER NOTEPAD"))
+        assertTrue(outgoingWithIntention.contains("YOUR CALL INTENTION"))
+
+        val incomingWithIntention = ReplyPromptSupport.buildOpeningPrompt(
+            callIntention = "Waiting for callback from the clinic",
+            callDirection = CallDirection.INCOMING,
+        )
+        assertTrue(incomingWithIntention.contains("Provide 2 distinct, natural opening options"))
+        assertTrue(incomingWithIntention.contains("answering incoming call"))
+        assertTrue(incomingWithIntention.contains("YOUR CALL INTENTION"))
+
+        val outgoingNotesOnly = ReplyPromptSupport.buildOpeningPrompt(
+            callIntention = "",
+            callDirection = CallDirection.OUTGOING,
+        )
+        assertTrue(outgoingNotesOnly.contains("Provide 2 distinct, natural opening options"))
+        assertTrue(outgoingNotesOnly.contains("USER NOTEPAD"))
+
+        val incomingNotesOnly = ReplyPromptSupport.buildOpeningPrompt(
+            callIntention = "",
+            callDirection = CallDirection.INCOMING,
+        )
+        assertTrue(incomingNotesOnly.contains("Provide 2 distinct, natural opening options"))
+        assertTrue(incomingNotesOnly.contains("USER NOTEPAD"))
+    }
+
+    @Test
+    fun buildTurnsPromptAnchorsDirectAnswerForQuestionsAndBriefReactionForStatements() {
+        val questionPrompt = ReplyPromptSupport.buildTurnsPrompt(
+            recentTurns = listOf(
+                TranscriptTurnInput(
+                    "Lui ha la malattia di Parkinson.",
+                    "He has Parkinson's disease.",
+                ),
+            ),
+            latestTurn = TranscriptTurnInput(
+                originalSpeech = "Volevo sapere quanto chiede.",
+                translatedEnglish = "I wanted to know how much you are asking for.",
+            ),
+            callIntention = "Looking for a caregiver job in Milan",
+            callDirection = CallDirection.INCOMING,
+        )
+        assertTrue(questionPrompt.contains("TASK: Directly answer the exact question in OTHER SPEAKER JUST SAID"))
+        assertTrue(questionPrompt.contains("Do NOT ask unrelated questions or repeat CALL INTENTION"))
+
+        val statementPrompt = ReplyPromptSupport.buildTurnsPrompt(
+            recentTurns = emptyList(),
+            latestTurn = TranscriptTurnInput(
+                originalSpeech = "Lui cammina con due bastoni e fa fisioterapia tre volte alla settimana.",
+                translatedEnglish = "He walks with two poles and has physiotherapy three times a week.",
+            ),
+            callIntention = "Looking for a caregiver job in Milan",
+            callDirection = CallDirection.INCOMING,
+        )
+        assertTrue(statementPrompt.contains("TASK: Respond directly and briefly to what OTHER SPEAKER JUST SAID"))
+        assertTrue(statementPrompt.contains("Do NOT ask unrelated questions from your notes"))
+    }
+
+    @Test
+    fun jobAvailabilityReplyIsNotFalselyFlaggedAsRoleReversal() {
+        val jobReply = ReplySuggestion(
+            italian = "Sono disponibile lunedì alle 10.",
+            english = "I am available Monday at 10.",
+        )
+        assertTrue(
+            !ReplyPromptSupport.isRoleReversedSuggestion(
+                suggestion = jobReply,
+                userNotepad = "Name: John Lloyd\nCity: Milan\nAvailability: Monday morning",
+                callDirection = CallDirection.INCOMING,
+                callIntention = "Discuss caregiver job availability",
+            ),
         )
     }
 }
