@@ -15,6 +15,7 @@ import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Generates realistic choppy weak-signal audio (packet-drop cutouts + cellular RF static bursts)
@@ -40,12 +41,12 @@ class LowSignalEffectController(
             mutePulseJob = scope.launch {
                 try {
                     while (isActive) {
-                        // Irregular cellular uplink dropouts (silent gaps + brief cut-in windows)
+                        // Organic cellular uplink dropouts with irregular micro-stutters and occasional deep fades
                         onSetMuted(true)
-                        delay(Random.nextLong(from = 90L, until = 210L))
+                        delay(nextDropoutDurationMs().milliseconds)
                         if (!isActive) break
                         onSetMuted(false)
-                        delay(Random.nextLong(from = 65L, until = 140L))
+                        delay(nextCutInDurationMs().milliseconds)
                     }
                 } catch (_: CancellationException) {
                     // Expected when finger lifts
@@ -103,7 +104,7 @@ class LowSignalEffectController(
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build(),
                 )
-                .setAudioFormat(buildMonoPcmFormat(sampleRate))
+                .setAudioFormat(buildMonoPcmFormat())
                 .setBufferSizeInBytes(bufBytes)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
@@ -118,21 +119,14 @@ class LowSignalEffectController(
         }
 
         val frame = ShortArray(FRAME_SAMPLES)
-        var frameIdx = 0L
-        var lpState = 0.0
-        var phase = 0.0
+        val cadenceState = ChoppyAudioState()
         try {
             track.play()
             while (synchronized(stateLock) { activeTrack === track }) {
                 fillChoppyStaticFrame(
                     out = frame,
-                    frameIndex = frameIdx++,
-                    lpState = lpState,
-                    tonePhase = phase,
-                ) { nextLp, nextPhase ->
-                    lpState = nextLp
-                    phase = nextPhase
-                }
+                    state = cadenceState,
+                )
                 val written = track.write(frame, 0, frame.size, AudioTrack.WRITE_BLOCKING)
                 if (written < 0) break
             }
@@ -153,46 +147,83 @@ class LowSignalEffectController(
         }
     }
 
-    private fun buildMonoPcmFormat(sampleRate: Int): AudioFormat {
+    private fun buildMonoPcmFormat(): AudioFormat {
         val encoding = AudioFormat.ENCODING_PCM_16BIT
         val channelMask = AudioFormat.CHANNEL_OUT_MONO
         return AudioFormat.Builder()
             .setEncoding(encoding)
-            .setSampleRate(sampleRate)
+            .setSampleRate(SAMPLE_RATE_HZ)
             .setChannelMask(channelMask)
             .build()
     }
+
+    internal data class ChoppyAudioState(
+        var isDropPhase: Boolean = false,
+        var remainingFrames: Int = 0,
+        var gainScale: Double = 0.85,
+        var hasChirp: Boolean = false,
+        var chirpFreqHz: Double = 1_240.0,
+        var lpState: Double = 0.0,
+        var tonePhase: Double = 0.0,
+    )
 
     internal companion object {
         const val SAMPLE_RATE_HZ = 16_000
         const val FRAME_SAMPLES = 320 // 20 ms chunks
 
+        internal fun nextDropoutDurationMs(random: Random = Random.Default): Long {
+            return if (random.nextFloat() < 0.20f) {
+                random.nextLong(from = 320L, until = 620L)
+            } else {
+                random.nextLong(from = 60L, until = 260L)
+            }
+        }
+
+        internal fun nextCutInDurationMs(random: Random = Random.Default): Long {
+            return if (random.nextFloat() < 0.20f) {
+                random.nextLong(from = 220L, until = 380L)
+            } else {
+                random.nextLong(from = 45L, until = 190L)
+            }
+        }
+
         /**
-         * Synthesizes a 20ms mono PCM16 cellular interference frame alternating between
-         * filtered static/crackle bursts, codec glitch chirps, and abrupt packet-loss silence.
+         * Synthesizes a 20ms mono PCM16 cellular interference frame using randomized burst
+         * and packet-drop lengths so weak-signal cutouts sound organic instead of periodic.
          */
         internal fun fillChoppyStaticFrame(
             out: ShortArray,
-            frameIndex: Long,
-            lpState: Double = 0.0,
-            tonePhase: Double = 0.0,
+            state: ChoppyAudioState,
             random: Random = Random.Default,
-            onState: ((nextLp: Double, nextPhase: Double) -> Unit)? = null,
         ) {
-            // Pattern cycles irregularly over ~360ms: burst -> packet drop -> burst -> crackle -> drop
-            val slot = (frameIndex % 18).toInt()
-            val isPacketDrop = (slot in 4..6) || (slot in 13..16)
-            if (isPacketDrop) {
+            if (state.remainingFrames <= 0) {
+                state.isDropPhase = !state.isDropPhase
+                if (state.isDropPhase) {
+                    state.remainingFrames = if (random.nextFloat() < 0.16f) {
+                        random.nextInt(from = 16, until = 29) // 320–560 ms deep dropout
+                    } else {
+                        random.nextInt(from = 2, until = 15) // 40–280 ms irregular cutout
+                    }
+                    state.hasChirp = false
+                } else {
+                    state.remainingFrames = random.nextInt(from = 1, until = 10) // 20–180 ms crackle burst
+                    state.gainScale = 0.45 + (random.nextDouble() * 0.60)
+                    state.hasChirp = random.nextFloat() < 0.25f
+                    state.chirpFreqHz = 900.0 + (random.nextDouble() * 1_200.0)
+                }
+            }
+            state.remainingFrames--
+
+            if (state.isDropPhase) {
                 out.fill(0)
-                onState?.invoke(lpState * 0.5, tonePhase)
+                state.lpState *= 0.5
                 return
             }
 
-            val isGlitchChirp = (slot == 3) || (slot == 11)
-            val chirpFreq = if (slot == 3) 1_180.0 else 1_740.0
-            val phaseStep = (2.0 * PI * chirpFreq) / SAMPLE_RATE_HZ
-            var lp = lpState
-            var phase = tonePhase
+            val phaseStep = (2.0 * PI * state.chirpFreqHz) / SAMPLE_RATE_HZ
+            var lp = state.lpState
+            var phase = state.tonePhase
+            val amplitude = 14_000.0 * state.gainScale
 
             for (i in out.indices) {
                 val white = (random.nextDouble() * 2.0) - 1.0
@@ -203,16 +234,17 @@ class LowSignalEffectController(
                 } else {
                     0.0
                 }
-                val chirp = if (isGlitchChirp) {
+                val chirp = if (state.hasChirp) {
                     phase += phaseStep
-                    sin(phase) * 0.28
+                    sin(phase) * 0.25
                 } else {
                     0.0
                 }
-                val combined = ((lp * 0.45) + (white * 0.25) + impulse + chirp) * 14_000.0
+                val combined = ((lp * 0.45) + (white * 0.25) + impulse + chirp) * amplitude
                 out[i] = combined.roundToInt().coerceIn(-32767, 32767).toShort()
             }
-            onState?.invoke(lp, phase)
+            state.lpState = lp
+            state.tonePhase = phase
         }
     }
 }
