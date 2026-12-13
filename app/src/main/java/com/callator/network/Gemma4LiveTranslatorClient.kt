@@ -44,16 +44,14 @@ class Gemma4LiveTranslatorClient(
         FINAL,
     }
 
-    private data class FinalAudioClip(
+    private class FinalAudioClip(
         val pcmBytes: ByteArray,
         val continuesUtterance: Boolean,
-        val utteranceGeneration: Long,
     )
 
-    private data class DraftAudioClip(
+    private class DraftAudioClip(
         val pcmBytes: ByteArray,
         val utteranceGeneration: Long,
-        val durationMs: Long,
     )
 
     private sealed interface InferenceTask {
@@ -185,7 +183,9 @@ class Gemma4LiveTranslatorClient(
                 Log.i(TAG, "Gemma-4-E2B live translator READY (${engine.backendLabel})")
                 this@Gemma4LiveTranslatorClient.listener?.onPhaseChanged(ConnectionPhase.READY)
 
-                for (ignored in signal) {
+                val signalIterator = signal.iterator()
+                while (signalIterator.hasNext()) {
+                    signalIterator.next()
                     while (isConnected.get()) {
                         val task = synchronized(segmentLock) { dequeueNextTaskLocked() } ?: break
                         when (task) {
@@ -259,15 +259,20 @@ class Gemma4LiveTranslatorClient(
             } else {
                 utteranceBuffer.write(processedPcm)
                 activeClipDurationMs += chunkDurationMs
-                if (isVoiced || (rawPeakAbs >= HOLD_PEAK_THRESHOLD)) {
+                if (isVoiced) {
                     voicedAudioMs += chunkDurationMs
                     trailingSilenceMs = 0L
                 } else {
                     trailingSilenceMs += chunkDurationMs
                 }
 
+                val effectivePauseMs = if (activeClipDurationMs >= FAST_PAUSE_MIN_CLIP_MS) {
+                    FAST_UTTERANCE_PAUSE_MS
+                } else {
+                    UTTERANCE_PAUSE_MS
+                }
                 val pauseFlush = (voicedAudioMs >= MIN_UTTERANCE_MS) &&
-                    (trailingSilenceMs >= UTTERANCE_PAUSE_MS)
+                    (trailingSilenceMs >= effectivePauseMs)
                 val softRolloverFlush = (voicedAudioMs >= MIN_UTTERANCE_MS) &&
                     (activeClipDurationMs >= SOFT_ROLLOVER_MS) &&
                     (trailingSilenceMs >= SOFT_ROLLOVER_DIP_MS)
@@ -277,26 +282,34 @@ class Gemma4LiveTranslatorClient(
 
                 when {
                     pauseFlush -> {
-                        val gen = currentUtteranceGeneration
                         val bytes = drainUtteranceLocked(keepOverlapTail = false)
                         enqueueFinalLocked(
                             FinalAudioClip(
                                 pcmBytes = bytes,
                                 continuesUtterance = false,
-                                utteranceGeneration = gen,
                             ),
                         )
                         shouldWakeWorker = true
                     }
 
-                    softRolloverFlush || hardRolloverFlush -> {
-                        val gen = currentUtteranceGeneration
+                    softRolloverFlush -> {
+                        // Silence-dip rollover is already at a word/clause boundary: do not keep a half-word tail
+                        val bytes = drainUtteranceLocked(keepOverlapTail = false)
+                        enqueueFinalLocked(
+                            FinalAudioClip(
+                                pcmBytes = bytes,
+                                continuesUtterance = true,
+                            ),
+                        )
+                        shouldWakeWorker = true
+                    }
+
+                    hardRolloverFlush -> {
                         val bytes = drainUtteranceLocked(keepOverlapTail = true)
                         enqueueFinalLocked(
                             FinalAudioClip(
                                 pcmBytes = bytes,
                                 continuesUtterance = true,
-                                utteranceGeneration = gen,
                             ),
                         )
                         shouldWakeWorker = true
@@ -329,7 +342,6 @@ class Gemma4LiveTranslatorClient(
                                 pendingDraftClip = DraftAudioClip(
                                     pcmBytes = snapshotBytes,
                                     utteranceGeneration = currentUtteranceGeneration,
-                                    durationMs = activeClipDurationMs,
                                 )
                                 lastDraftDurationMs = activeClipDurationMs
                                 shouldWakeWorker = true
@@ -544,8 +556,9 @@ class Gemma4LiveTranslatorClient(
         val segmentId = utteranceState.ensureSegmentId(segmentCounter)
         val baseIt = utteranceState.committedItalian
         val baseEn = utteranceState.committedEnglish
-        val displayedBeforeFinal = mergeSegmentText(baseEn, utteranceState.activeDraftEnglish)
-        val hasActiveDraft = utteranceState.activeDraftEnglish.isNotBlank()
+        val previousDraftEn = utteranceState.activeDraftEnglish
+        val displayedBeforeFinal = mergeSegmentText(baseEn, previousDraftEn)
+        val hasActiveDraft = previousDraftEn.isNotBlank()
 
         val conversation = obtainFreshConversation(engine, ConversationMode.FINAL)
         val prompt = buildSegmentPrompt()
@@ -567,19 +580,19 @@ class Gemma4LiveTranslatorClient(
                 ).collect { chunkText ->
                     if (!isConnected.get() || chunkText.isEmpty()) return@collect
                     rawResponse.append(chunkText)
-                    val partial = parseBilingualResponse(rawResponse.toString())
-                    if (!partial.isNoSpeech && !isLeakedPromptOrContext(partial.italian, partial.english, activeContextNote)) {
-                        val normIt = if (partial.italian.isNotBlank()) {
+                    val (italian, english, isNoSpeech) = parseBilingualResponse(rawResponse.toString())
+                    if (!isNoSpeech && !isLeakedPromptOrContext(italian, english, activeContextNote)) {
+                        val normIt = if (italian.isNotBlank()) {
                             CallTranslationEnhancer
-                                .normalizeItalianForTranslation(partial.italian)
-                                .ifBlank { partial.italian }
+                                .normalizeItalianForTranslation(italian)
+                                .ifBlank { italian }
                         } else {
                             ""
                         }
-                        val cleanEn = if (partial.english.isNotBlank()) {
+                        val cleanEn = if (english.isNotBlank()) {
                             CallTranslationEnhancer.polishEnglishPhoneTranslation(
                                 italianNormalized = normIt,
-                                englishRaw = partial.english,
+                                englishRaw = english,
                                 entityHints = hints,
                             )
                         } else {
@@ -622,29 +635,61 @@ class Gemma4LiveTranslatorClient(
         Log.i(TAG, "Turn $segmentId (${clipDurationMs}ms audio, maxTok=$maxTokens) decoded in ${elapsedMs}ms")
 
         if (!isConnected.get()) return
-        val finalParsed = parseBilingualResponse(rawResponse.toString())
+        val rawText = rawResponse.toString()
+        val (parsedIt, parsedEn, isNoSpeech) = parseBilingualResponse(rawText)
+        val fallbackPair = if (!isNoSpeech &&
+            parsedIt.isBlank() &&
+            parsedEn.isBlank()
+        ) {
+            parseUntaggedBilingualFallback(rawText)
+        } else {
+            null
+        }
+        val effectiveRawIt = parsedIt.ifBlank { fallbackPair?.first.orEmpty() }
+        val effectiveRawEn = parsedEn.ifBlank { fallbackPair?.second.orEmpty() }
         val finalIt = CallTranslationEnhancer
-            .normalizeItalianForTranslation(finalParsed.italian)
-            .ifBlank { finalParsed.italian.trim() }
-        val finalEn = if (finalParsed.english.isNotBlank() || finalIt.isNotBlank()) {
+            .normalizeItalianForTranslation(effectiveRawIt)
+            .ifBlank { effectiveRawIt.trim() }
+        val finalEn = if (effectiveRawEn.isNotBlank() || finalIt.isNotBlank()) {
             CallTranslationEnhancer.polishEnglishPhoneTranslation(
                 italianNormalized = finalIt,
-                englishRaw = finalParsed.english.ifBlank { finalIt },
+                englishRaw = effectiveRawEn.ifBlank { finalIt },
                 entityHints = hints,
             )
         } else {
             ""
         }
 
-        val dropped = finalParsed.isNoSpeech ||
-            (finalIt.isBlank() && finalEn.isBlank()) ||
-            isLeakedPromptOrContext(finalParsed.italian, finalParsed.english, activeContextNote) ||
-            (finalEn.isNotBlank() && isLikelyHallucination(finalEn, clipDurationMs))
+        val isEmpty = finalIt.isBlank() && finalEn.isBlank()
+        val isLeaked = isLeakedPromptOrContext(effectiveRawIt, effectiveRawEn, activeContextNote)
+        val isHallucinated = finalEn.isNotBlank() && isLikelyHallucination(finalEn, clipDurationMs)
+        val dropped = isNoSpeech || isEmpty || isLeaked || isHallucinated
 
         if (dropped) {
-            Log.d(TAG, "Dropped silent/non-speech/echo/hallucinated clip $segmentId")
+            Log.d(
+                TAG,
+                "Dropped clip $segmentId (noSpeech=$isNoSpeech, empty=$isEmpty, leaked=$isLeaked, hallucinated=$isHallucinated, rawLen=${rawText.length})",
+            )
             utteranceState.activeDraftEnglish = ""
-            if (emittedPartial && baseEn.isNotBlank()) {
+            if (previousDraftEn.isNotBlank()) {
+                // Preserve already-displayed live draft so the next clause opens a fresh bubble instead of overwriting
+                val preservedEn = mergeSegmentText(baseEn, previousDraftEn)
+                val finalizeBubble = !clip.continuesUtterance ||
+                    endsWithSentencePunctuation(preservedEn) ||
+                    (preservedEn.length >= MAX_MERGED_CHARS)
+                if (finalizeBubble) {
+                    utteranceState.reset()
+                } else {
+                    utteranceState.committedEnglish = preservedEn
+                }
+                listener?.onSegmentUpdate(
+                    segmentId = segmentId,
+                    originalSpeech = baseIt.ifBlank { null },
+                    translatedEnglish = preservedEn,
+                    isTurnComplete = finalizeBubble,
+                    deferTts = !finalizeBubble,
+                )
+            } else if (emittedPartial && baseEn.isNotBlank()) {
                 listener?.onSegmentUpdate(
                     segmentId = segmentId,
                     originalSpeech = baseIt,
@@ -672,8 +717,8 @@ class Gemma4LiveTranslatorClient(
         val mergedIt = mergeSegmentText(baseIt, finalIt)
         val mergedEn = mergeSegmentText(baseEn, finalEn)
         val reachedSentenceBoundary = !clip.continuesUtterance ||
-            ((mergedEn.length >= MAX_MERGED_CHARS) && endsWithSentencePunctuation(mergedEn)) ||
-            (mergedEn.length >= HARD_MAX_MERGED_CHARS)
+            endsWithSentencePunctuation(mergedEn) ||
+            (mergedEn.length >= MAX_MERGED_CHARS)
 
         if (reachedSentenceBoundary) {
             utteranceState.reset()
@@ -727,21 +772,21 @@ class Gemma4LiveTranslatorClient(
         const val SAMPLE_RATE_HZ = CallRecorder.SAMPLE_RATE_HZ
         const val BYTES_PER_SECOND = SAMPLE_RATE_HZ * 2
         const val PRE_ROLL_MAX_BYTES = (BYTES_PER_SECOND * 320) / 1000
-        const val OVERLAP_TAIL_BYTES = (BYTES_PER_SECOND * 320) / 1000
+        const val OVERLAP_TAIL_BYTES = (BYTES_PER_SECOND * 280) / 1000
         const val MIN_UTTERANCE_MS = 340L
-        const val UTTERANCE_PAUSE_MS = 450L
+        const val UTTERANCE_PAUSE_MS = 420L
+        const val FAST_PAUSE_MIN_CLIP_MS = 1_800L
+        const val FAST_UTTERANCE_PAUSE_MS = 300L
         const val FIRST_DRAFT_TRIGGER_MS = 1_300L
         const val MIN_DRAFT_VOICED_MS = 750L
         const val DRAFT_STEP_MS = 900L
-        const val DRAFT_SILENCE_SUPPRESS_MS = 200L
-        const val SOFT_ROLLOVER_MS = 4_000L
-        const val SOFT_ROLLOVER_DIP_MS = 160L
-        const val HARD_ROLLOVER_MS = 5_000L
+        const val DRAFT_SILENCE_SUPPRESS_MS = 160L
+        const val SOFT_ROLLOVER_MS = 5_500L
+        const val SOFT_ROLLOVER_DIP_MS = 140L
+        const val HARD_ROLLOVER_MS = 7_000L
         const val TRIGGER_PEAK_THRESHOLD = 220
-        const val HOLD_PEAK_THRESHOLD = 140
         const val MAX_QUEUED_CLIPS = 4
-        const val MAX_MERGED_CHARS = 200
-        const val HARD_MAX_MERGED_CHARS = 320
+        const val MAX_MERGED_CHARS = 160
 
         const val DRAFT_SYSTEM_INSTRUCTION =
             "Translate the OTHER SPEAKER's partial Italian or English phone audio into clean English.\n" +
@@ -750,32 +795,57 @@ class Gemma4LiveTranslatorClient(
                 "Translate only words clearly heard; never guess unfinished words."
 
         const val SYSTEM_INSTRUCTION =
-            "Transcribe and translate the OTHER SPEAKER's Italian or English phone audio accurately.\n" +
-                "Reply with ONLY 2 lines, or [SILENCE] if only ringtone, hold music, or noise:\n" +
+            "You are a precise phone-call speech transcriber and translator.\n" +
+                "Listen carefully to the OTHER SPEAKER's audio. The speaker may speak Italian, English, or switch between both.\n" +
+                "Step 1: Transcribe the exact spoken words on ORIGINAL: in the language actually spoken.\n" +
+                "Step 2: Translate accurately into natural English on EN: (if already spoken in English, write that English sentence cleanly on EN:).\n" +
+                "Reply with ONLY those 2 lines, or [SILENCE] if only ringtone, hold music, or noise:\n" +
                 "ORIGINAL: <exact spoken words>\n" +
-                "EN: <accurate natural English>\n" +
+                "EN: <accurate English translation>\n" +
                 "Never guess unheard words or repeat instructions."
 
         internal fun buildDraftPrompt(): String =
             "Translate spoken words so far into English."
 
         internal fun buildSegmentPrompt(): String =
-            "Transcribe and translate cleanly."
+            "Transcribe and translate."
 
         internal fun computeDraftMaxTokens(clipDurationMs: Long): Int {
             val seconds = (clipDurationMs.coerceAtLeast(300L)) / 1000.0
-            return ((seconds * 9.0) + 14.0).roundToInt().coerceIn(24, 72)
+            return ((seconds * 9.0) + 16.0).roundToInt().coerceIn(28, 80)
         }
 
         internal fun computeFinalMaxTokens(clipDurationMs: Long): Int {
             val seconds = (clipDurationMs.coerceAtLeast(300L)) / 1000.0
-            return ((seconds * 18.0) + 24.0).roundToInt().coerceIn(48, 140)
+            return ((seconds * 22.0) + 36.0).roundToInt().coerceIn(64, 160)
+        }
+
+        internal fun parseUntaggedBilingualFallback(rawText: String): Pair<String, String>? {
+            val cleaned = rawText
+                .replace("```text", "")
+                .replace("```", "")
+                .trim()
+            if (cleaned.isEmpty() || isSilenceToken(cleaned)) return null
+            val lines = cleaned.lineSequence()
+                .map { it.trim().removePrefix("- ").removePrefix("* ").replace("**", "").trim() }
+                .filter { it.isNotEmpty() && !isSilenceToken(it) }
+                .toList()
+            if (lines.isEmpty()) return null
+            if (PROMPT_ECHO_MARKERS.any { cleaned.lowercase().contains(it) }) return null
+            return if (lines.size >= 2) {
+                val orig = stripPromptArtifacts(lines.first())
+                val en = stripPromptArtifacts(lines.asSequence().drop(1).joinToString(" "))
+                if (en.isBlank() && orig.isBlank()) null else orig to en.ifBlank { orig }
+            } else {
+                val single = parseDraftResponse(cleaned) ?: return null
+                "" to single
+            }
         }
 
         internal fun parseDraftResponse(rawText: String): String? {
-            val parsed = parseBilingualResponse(rawText)
-            if (parsed.isNoSpeech) return null
-            if (parsed.english.isNotBlank()) return parsed.english
+            val (_, english, isNoSpeech) = parseBilingualResponse(rawText)
+            if (isNoSpeech) return null
+            if (english.isNotBlank()) return english
 
             val cleaned = rawText
                 .replace("```text", "")
@@ -793,14 +863,16 @@ class Gemma4LiveTranslatorClient(
         internal fun isLikelyHallucination(text: String, clipDurationMs: Long): Boolean {
             val words = text.trim()
                 .split(WHITESPACE_REGEX)
+                .asSequence()
                 .map(::normalizeOverlapWord)
                 .filter { it.isNotEmpty() }
+                .toList()
             if (words.isEmpty()) return false
 
             // 1. Detect impossible speech rate on short clips (hallucinated paragraph from a noise blip)
-            if (clipDurationMs in 1L..2_499L) {
+            if (clipDurationMs in (1L..2_499L)) {
                 val clipSeconds = clipDurationMs / 1000.0
-                val maxReasonableWords = (clipSeconds * 5.0 + 8.0).roundToInt()
+                val maxReasonableWords = ((clipSeconds * 5.0) + 8.0).roundToInt()
                 if (words.size > maxReasonableWords) {
                     return true
                 }
@@ -817,15 +889,15 @@ class Gemma4LiveTranslatorClient(
                 }
             }
 
-            // 3. Detect repeating 2-word or 3-word phrase loops (>= 3 occurrences)
+            // 3. Detect consecutive repeating 2-word or 3-word phrase loops (e.g. "the bank the bank the bank")
             for (ngramSize in 2..3) {
-                if (words.size < ngramSize * 3) continue
-                val counts = HashMap<String, Int>()
-                for (i in 0..(words.size - ngramSize)) {
-                    val gram = words.subList(i, i + ngramSize).joinToString(" ")
-                    val nextCount = (counts[gram] ?: 0) + 1
-                    if (nextCount >= 3) return true
-                    counts[gram] = nextCount
+                if (words.size < (ngramSize * 3)) continue
+                for (i in 0..(words.size - (ngramSize * 3))) {
+                    val matches = (0 until ngramSize).all { offset ->
+                        (words[i + offset] == words[i + ngramSize + offset]) &&
+                            (words[i + offset] == words[i + (ngramSize * 2) + offset])
+                    }
+                    if (matches) return true
                 }
             }
 
@@ -866,11 +938,11 @@ class Gemma4LiveTranslatorClient(
                 val leftTail = leftWords.subList(leftWords.size - overlapCount, leftWords.size)
                 val rightHead = rightWords.subList(0, overlapCount)
                 val matched = leftTail.indices.all { idx ->
-                    normalizeOverlapWord(leftTail[idx]) == normalizeOverlapWord(rightHead[idx]) &&
+                    (normalizeOverlapWord(leftTail[idx]) == normalizeOverlapWord(rightHead[idx])) &&
                         normalizeOverlapWord(leftTail[idx]).isNotEmpty()
                 }
                 if (matched) {
-                    val remaining = rightWords.drop(overlapCount).joinToString(" ").trim()
+                    val remaining = rightWords.asSequence().drop(overlapCount).joinToString(" ").trim()
                     return if (remaining.isEmpty()) left else "$left $remaining"
                 }
             }
@@ -1002,22 +1074,23 @@ class Gemma4LiveTranslatorClient(
 
         private fun isSilenceToken(value: String): Boolean {
             val trimmed = value.trim()
-            if (trimmed.isEmpty()) return false
-            return trimmed.contains("[NO_SPEECH]", ignoreCase = true) ||
-                trimmed.equals("NO_SPEECH", ignoreCase = true) ||
-                trimmed.contains("[SILENCE]", ignoreCase = true) ||
-                trimmed.equals("SILENCE", ignoreCase = true)
+            return trimmed.isNotEmpty() && (
+                trimmed.contains("[NO_SPEECH]", ignoreCase = true) ||
+                    trimmed.equals("NO_SPEECH", ignoreCase = true) ||
+                    trimmed.contains("[SILENCE]", ignoreCase = true) ||
+                    trimmed.equals("SILENCE", ignoreCase = true)
+                )
         }
 
         private val INLINE_SECTION_REGEX = Regex(
-            "\\s*\\|\\s*(IT|ORIGINAL|SPEECH|TRANSCRIPT|EN|ENGLISH|TRANSLATION):",
+            "\\s*\\|\\s*(IT|ITALIAN|ORIGINAL|SPEECH|TRANSCRIPT|EN|ENGLISH|TRANSLATION):",
             RegexOption.IGNORE_CASE,
         )
-        private val ORIGINAL_PREFIX_REGEX = Regex("^(?:IT|ORIGINAL|SPEECH|TRANSCRIPT)\\s*:", RegexOption.IGNORE_CASE)
+        private val ORIGINAL_PREFIX_REGEX = Regex("^(?:IT|ITALIAN|ORIGINAL|SPEECH|TRANSCRIPT)\\s*:", RegexOption.IGNORE_CASE)
         private val ENGLISH_PREFIX_REGEX = Regex("^(?:EN|ENGLISH|TRANSLATION)\\s*:", RegexOption.IGNORE_CASE)
         private val WHITESPACE_REGEX = Regex("\\s+")
         private val PROMPT_ARTIFACT_STRIP_REGEX = Regex(
-            "(?:\\b(?:earlier english(?:\\s+context)?|transcribe and translate(?: cleanly)?(?: the other speaker)?(?: accurately)?(?: and translate to english)?|transcribe the other speaker|translate spoken words so far(?: into english)?)\\b|(?:^|\\s)(?:Audio|ORIGINAL):)",
+            "\\b(?:earlier english(?:\\s+context)?|transcribe and translate(?: cleanly)?(?: with accurate spelling)?(?: the other speaker)?(?: accurately)?(?: and translate to english)?|with accurate spelling|transcribe the other speaker|translate spoken words so far(?: into english)?)\\b|(?:^|\\s)(?:Audio|ORIGINAL):",
             RegexOption.IGNORE_CASE,
         )
         private val CONTEXT_LABEL_REGEX = Regex("(city/address|current role|birthday|age:)\\b", RegexOption.IGNORE_CASE)

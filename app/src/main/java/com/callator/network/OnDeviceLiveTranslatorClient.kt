@@ -76,6 +76,13 @@ class OnDeviceTranslationManager(
     @Volatile
     private var cachedMlKitTranslator: Translator? = null
 
+    @Volatile
+    private var gemma4TextTranslator: Gemma4TextTranslator? = null
+
+    fun attachGemma4ModelManager(modelManager: Gemma4AudioModelManager) {
+        gemma4TextTranslator = Gemma4TextTranslator(modelManager = modelManager, preferGpu = true)
+    }
+
     private val warmedRecognizerLock = Any()
 
     @Volatile
@@ -110,7 +117,51 @@ class OnDeviceTranslationManager(
         return SpeechRecognition.getClient(options)
     }
 
-    private suspend fun probeAsr(): ResolvedAsr? {
+    private suspend fun probeAsr(preferBasic: Boolean = false): ResolvedAsr? {
+        if (preferBasic) {
+            val basic = buildSpeechRecognizer(SpeechRecognizerOptions.Mode.MODE_BASIC)
+            val basicStatus = runCatching { basic.checkStatus() }.getOrDefault(FeatureStatus.UNAVAILABLE)
+            if (basicStatus == FeatureStatus.AVAILABLE) {
+                return ResolvedAsr(
+                    mode = SpeechRecognizerOptions.Mode.MODE_BASIC,
+                    modeLabel = "Speech (Basic)",
+                    featureStatus = basicStatus,
+                    recognizer = basic,
+                )
+            }
+            val advanced = buildSpeechRecognizer(SpeechRecognizerOptions.Mode.MODE_ADVANCED)
+            val advStatus = runCatching { advanced.checkStatus() }.getOrDefault(FeatureStatus.UNAVAILABLE)
+            if (advStatus == FeatureStatus.AVAILABLE) {
+                runCatching { basic.close() }
+                return ResolvedAsr(
+                    mode = SpeechRecognizerOptions.Mode.MODE_ADVANCED,
+                    modeLabel = "Speech (Advanced)",
+                    featureStatus = advStatus,
+                    recognizer = advanced,
+                )
+            }
+            if (basicStatus != FeatureStatus.UNAVAILABLE) {
+                runCatching { advanced.close() }
+                return ResolvedAsr(
+                    mode = SpeechRecognizerOptions.Mode.MODE_BASIC,
+                    modeLabel = "Speech (Basic)",
+                    featureStatus = basicStatus,
+                    recognizer = basic,
+                )
+            }
+            runCatching { basic.close() }
+            if (advStatus != FeatureStatus.UNAVAILABLE) {
+                return ResolvedAsr(
+                    mode = SpeechRecognizerOptions.Mode.MODE_ADVANCED,
+                    modeLabel = "Speech (Advanced)",
+                    featureStatus = advStatus,
+                    recognizer = advanced,
+                )
+            }
+            runCatching { advanced.close() }
+            return null
+        }
+
         val advanced = buildSpeechRecognizer(SpeechRecognizerOptions.Mode.MODE_ADVANCED)
         val advStatus = runCatching { advanced.checkStatus() }.getOrDefault(FeatureStatus.UNAVAILABLE)
         if (advStatus == FeatureStatus.AVAILABLE) {
@@ -353,21 +404,27 @@ class OnDeviceTranslationManager(
         }
     }
 
-    internal suspend fun acquireReadyRecognizer(): Result<SpeechRecognizer> {
-        takeWarmedRecognizer()?.let { warmed ->
-            val warmStatus = runCatching { warmed.checkStatus() }.getOrDefault(FeatureStatus.UNAVAILABLE)
-            if (warmStatus == FeatureStatus.AVAILABLE) {
-                Log.i(TAG, "Reusing pre-warmed on-device SpeechRecognizer")
-                return Result.success(warmed)
+    internal suspend fun acquireReadyRecognizer(preferBasic: Boolean = false): Result<SpeechRecognizer> {
+        if (!preferBasic) {
+            takeWarmedRecognizer()?.let { warmed ->
+                val warmStatus = runCatching { warmed.checkStatus() }.getOrDefault(FeatureStatus.UNAVAILABLE)
+                if (warmStatus == FeatureStatus.AVAILABLE) {
+                    Log.i(TAG, "Reusing pre-warmed on-device SpeechRecognizer")
+                    return Result.success(warmed)
+                }
+                runCatching { warmed.close() }
             }
-            runCatching { warmed.close() }
+        } else {
+            // Release any heavy MODE_ADVANCED warmed recognizer so AICore stays light alongside Gemma-4
+            takeWarmedRecognizer()?.let { warmed -> runCatching { warmed.close() } }
         }
 
-        val (_, _, featureStatus, speechRecognizer) = probeAsr()
+        val (_, modeLabel, featureStatus, speechRecognizer) = probeAsr(preferBasic = preferBasic)
             ?: return Result.failure(
                 IllegalStateException("On-device speech recognition is unavailable on this device."),
             )
         if (featureStatus == FeatureStatus.AVAILABLE) {
+            Log.i(TAG, "Acquired on-device SpeechRecognizer ($modeLabel)")
             return Result.success(speechRecognizer)
         }
         if (featureStatus == FeatureStatus.DOWNLOADABLE) {
@@ -494,6 +551,19 @@ class OnDeviceTranslationManager(
         }
     }
 
+    internal suspend fun tryRefineFinalWithGemma4(
+        normalizedItalian: String,
+        recentItalianTurns: List<String>,
+        entityHints: List<String>,
+    ): String? {
+        val translator = gemma4TextTranslator ?: return null
+        return translator.translateCallTurnToEnglish(
+            normalizedItalian = normalizedItalian,
+            recentItalianTurns = recentItalianTurns,
+            entityHints = entityHints,
+        )
+    }
+
     internal suspend fun tryRefineFinalWithNano(
         normalizedItalian: String,
         draftEnglish: String,
@@ -548,8 +618,14 @@ class OnDeviceTranslationManager(
         }
     }
 
-    fun createLiveTranslator(preferNanoContext: Boolean = false): LiveCallTranslator =
-        OnDeviceLiveTranslatorClient(this, preferNanoContext)
+    fun createLiveTranslator(
+        preferNanoContext: Boolean = false,
+        preferGemma4Text: Boolean = false,
+    ): LiveCallTranslator = OnDeviceLiveTranslatorClient(
+        manager = this,
+        preferNanoContext = preferNanoContext,
+        preferGemma4Text = preferGemma4Text,
+    )
 
     private companion object {
         const val TAG = "OnDeviceLiveTrans"
@@ -564,6 +640,7 @@ class OnDeviceTranslationManager(
 class OnDeviceLiveTranslatorClient(
     private val manager: OnDeviceTranslationManager,
     private val preferNanoContext: Boolean = false,
+    private val preferGemma4Text: Boolean = false,
 ) : LiveCallTranslator {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -681,12 +758,15 @@ class OnDeviceLiveTranslatorClient(
                             recentFinalItalianTurns.removeFirst()
                         }
 
-                        val willRefine = preferNanoContext &&
+                        val willRefineWithGemma4 = preferGemma4Text && normalizedIt.isNotBlank()
+                        val willRefineWithNano = !willRefineWithGemma4 &&
+                            preferNanoContext &&
                             CallTranslationEnhancer.needsSemanticRefinement(
                                 italianNormalized = normalizedIt,
                                 englishDraft = fastEnglish,
                                 entityHints = hints,
                             )
+                        val willRefine = willRefineWithGemma4 || willRefineWithNano
 
                         this@OnDeviceLiveTranslatorClient.listener?.onSegmentUpdate(
                             segmentId = nextFinal.segmentId,
@@ -700,13 +780,21 @@ class OnDeviceLiveTranslatorClient(
                             val contextSnapshot = activeContextNote
                             scope.launch {
                                 val refined = try {
-                                    manager.tryRefineFinalWithNano(
-                                        normalizedItalian = normalizedIt,
-                                        draftEnglish = fastEnglish,
-                                        recentItalianTurns = recentSnapshot,
-                                        contextNote = contextSnapshot,
-                                        entityHints = hints,
-                                    )
+                                    if (willRefineWithGemma4) {
+                                        manager.tryRefineFinalWithGemma4(
+                                            normalizedItalian = normalizedIt,
+                                            recentItalianTurns = recentSnapshot,
+                                            entityHints = hints,
+                                        )
+                                    } else {
+                                        manager.tryRefineFinalWithNano(
+                                            normalizedItalian = normalizedIt,
+                                            draftEnglish = fastEnglish,
+                                            recentItalianTurns = recentSnapshot,
+                                            contextNote = contextSnapshot,
+                                            entityHints = hints,
+                                        )
+                                    }
                                 } catch (ce: CancellationException) {
                                     throw ce
                                 } catch (_: Throwable) {
@@ -779,7 +867,7 @@ class OnDeviceLiveTranslatorClient(
 
         setupJob = scope.launch {
             try {
-                val recognizerResult = manager.acquireReadyRecognizer()
+                val recognizerResult = manager.acquireReadyRecognizer(preferBasic = preferGemma4Text)
                 if (recognizerResult.isFailure) {
                     val err = recognizerResult.exceptionOrNull()?.message
                         ?: "On-device speech recognition unavailable"
@@ -1041,11 +1129,26 @@ class OnDeviceLiveTranslatorClient(
                             val errCode = response.e.errorCode
                             val errMsg = response.e.message
                             Log.w(TAG, "ASR ErrorResponse seg=$currentSegmentId code=$errCode msg=$errMsg")
+                            val isPeerDied = (errCode == 0) ||
+                                (errMsg?.contains("binderDied", ignoreCase = true) == true) ||
+                                (errMsg?.contains("UNAVAILABLE", ignoreCase = true) == true)
                             if (hadSpeechOutput && pendingPartial.isNotBlank()) {
                                 submitFinalUtterance(pendingPartial)
                             } else if (!hadSpeechOutput) {
                                 consecutiveAsrErrors++
                                 consecEmptyPipes++
+                                if (isPeerDied && (consecutiveAsrErrors < MAX_CONSECUTIVE_ASR_ERRORS)) {
+                                    // Dead binder handle: close and re-acquire a fresh lightweight MODE_BASIC client
+                                    runCatching { activeRecognizer.close() }
+                                    if (recognizer === activeRecognizer) {
+                                        recognizer = null
+                                    }
+                                    val fresh = manager.acquireReadyRecognizer(preferBasic = true).getOrNull()
+                                    if (isConnected.get() && (fresh != null)) {
+                                        recognizer = fresh
+                                        Log.i(TAG, "Recovered SpeechRecognizer after binderDied")
+                                    }
+                                }
                                 if (consecutiveAsrErrors >= MAX_CONSECUTIVE_ASR_ERRORS) {
                                     if (isConnected.compareAndSet(true, false)) {
                                         this@OnDeviceLiveTranslatorClient.listener?.onPhaseChanged(

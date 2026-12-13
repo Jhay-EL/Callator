@@ -577,10 +577,10 @@ class Gemma4LiveTranslatorClientTest {
         )
         while (!ready.get()) delay(10)
 
-        // Feed >5.0s uninterrupted speech to trigger continuesUtterance=true, then pause to finish
+        // Feed >7.0s uninterrupted speech to trigger continuesUtterance=true, then pause to finish
         val voiced40ms = buildSinePcm(sampleCount = 640, amplitude = 2000.0)
         val silent40ms = ByteArray(1280)
-        repeat(135) { client.sendPcm16kChunk(voiced40ms) }
+        repeat(180) { client.sendPcm16kChunk(voiced40ms) }
         repeat(22) { client.sendPcm16kChunk(silent40ms) }
 
         val deadline = System.currentTimeMillis() + 3000L
@@ -830,11 +830,11 @@ class Gemma4LiveTranslatorClientTest {
         )
         while (!ready.get()) delay(10)
 
-        // Feed 4.12s voiced (103 * 40ms) + 200ms micro-dip (5 * 40ms) -> soft rollover before 5.0s ceiling!
+        // Feed 5.6s voiced (140 * 40ms) + 160ms micro-dip (4 * 40ms) -> soft rollover before 7.0s ceiling!
         val voiced40ms = buildSinePcm(sampleCount = 640, amplitude = 2100.0)
         val silent40ms = ByteArray(1280)
-        repeat(103) { client.sendPcm16kChunk(voiced40ms) }
-        repeat(5) { client.sendPcm16kChunk(silent40ms) }
+        repeat(140) { client.sendPcm16kChunk(voiced40ms) }
+        repeat(4) { client.sendPcm16kChunk(silent40ms) }
 
         val deadline = System.currentTimeMillis() + 2000L
         while (synchronized(finalClipDurationsMs) { finalClipDurationsMs.isEmpty() } &&
@@ -846,8 +846,8 @@ class Gemma4LiveTranslatorClientTest {
         val durations = synchronized(finalClipDurationsMs) { finalClipDurationsMs.toList() }
         assertEquals(1, durations.size)
         assertTrue(
-            "Expected soft rollover between 4000ms and 4700ms, got ${durations[0]}ms",
-            durations[0] in 4_000L..4_700L,
+            "Expected soft rollover between 5500ms and 6200ms, got ${durations[0]}ms",
+            durations[0] in 5_500L..6_200L,
         )
 
         client.disconnect()
@@ -886,6 +886,169 @@ class Gemma4LiveTranslatorClientTest {
                 clipDurationMs = 1_200L,
             ),
         )
+        assertFalse(
+            Gemma4LiveTranslatorClient.isLikelyHallucination(
+                text = "For information of the bank press one, for details of the account press two, for help of the operator press three.",
+                clipDurationMs = 4_800L,
+            ),
+        )
+    }
+
+    @Test
+    fun droppedFinalPreservesDraftAndNextSentenceOpensNewSegmentForBackreading() = runBlocking {
+        val modelDir = File(tempFolder.root, Gemma4AudioModelManager.MODELS_DIR).apply { mkdirs() }
+        File(modelDir, Gemma4AudioModelManager.MODEL_FILENAME).writeBytes(ByteArray(16) { 10 })
+
+        val draftSeq = AtomicInteger(0)
+        val finalSeq = AtomicInteger(0)
+        val manager = createTestManager(
+            rootDir = tempFolder.root,
+            onCreateConversation = {},
+            onEngineClose = {},
+            streamBuilder = { _, prompt ->
+                if (prompt == Gemma4LiveTranslatorClient.buildDraftPrompt()) {
+                    val idx = draftSeq.incrementAndGet()
+                    flow {
+                        if (idx == 1) {
+                            emit("EN: Welcome to Monte dei Paschi.")
+                        } else {
+                            emit("EN: Press one for customer support.")
+                        }
+                    }
+                } else {
+                    val idx = finalSeq.incrementAndGet()
+                    flow {
+                        if (idx == 1) {
+                            // Simulate a dropped/empty Final pass after Draft #1 already showed a complete sentence
+                            emit("[SILENCE]")
+                        } else {
+                            emit("ORIGINAL: Prema uno per il supporto.\nEN: Press one for customer support.")
+                        }
+                    }
+                }
+            },
+        )
+        val client = manager.createLiveTranslator()
+        val ready = AtomicBoolean(false)
+        val events = mutableListOf<Triple<String, String?, Boolean>>()
+        client.connect(
+            listener = object : TranslatorListener {
+                override fun onPhaseChanged(phase: ConnectionPhase, errorMessage: String?) {
+                    if (phase == ConnectionPhase.READY) ready.set(true)
+                }
+
+                override fun onInputTranscript(text: String) = Unit
+                override fun onOutputTranslation(text: String, isTurnComplete: Boolean) = Unit
+                override fun onSegmentUpdate(
+                    segmentId: String,
+                    originalSpeech: String?,
+                    translatedEnglish: String?,
+                    isTurnComplete: Boolean,
+                    deferTts: Boolean,
+                ) {
+                    synchronized(events) {
+                        events.add(Triple(segmentId, translatedEnglish, isTurnComplete))
+                    }
+                }
+            },
+        )
+        while (!ready.get()) delay(10)
+
+        val voiced40ms = buildSinePcm(sampleCount = 640, amplitude = 2100.0)
+        val silent40ms = ByteArray(1280)
+
+        // Utterance 1: draft appears, then pause triggers Final #1 which returns [SILENCE]
+        repeat(36) { client.sendPcm16kChunk(voiced40ms) }
+        val draft1Deadline = System.currentTimeMillis() + 2000L
+        while (synchronized(events) { events.isEmpty() } && (System.currentTimeMillis() < draft1Deadline)) delay(10)
+        repeat(14) { client.sendPcm16kChunk(silent40ms) }
+        val final1Deadline = System.currentTimeMillis() + 2000L
+        while (synchronized(events) { events.none { it.third } } && (System.currentTimeMillis() < final1Deadline)) delay(10)
+
+        // Utterance 2: must open a NEW segmentId instead of overwriting segment 1
+        repeat(36) { client.sendPcm16kChunk(voiced40ms) }
+        repeat(14) { client.sendPcm16kChunk(silent40ms) }
+        val final2Deadline = System.currentTimeMillis() + 2000L
+        while (synchronized(events) { events.count { it.third } < 2 } && (System.currentTimeMillis() < final2Deadline)) delay(10)
+
+        val finals = synchronized(events) { events.filter { it.third } }
+        assertEquals(2, finals.size)
+        assertTrue("Expected distinct segment IDs for backreading", finals[0].first != finals[1].first)
+        assertEquals("Welcome to Monte dei Paschi.", finals[0].second)
+        assertEquals("Press one for customer support.", finals[1].second)
+
+        client.disconnect()
+        manager.unloadEngine()
+    }
+
+    @Test
+    fun finalTurnAcceptsUntaggedEnglishFallbackInsteadOfDroppingLastWords() = runBlocking {
+        val modelDir = File(tempFolder.root, Gemma4AudioModelManager.MODELS_DIR).apply { mkdirs() }
+        File(modelDir, Gemma4AudioModelManager.MODEL_FILENAME).writeBytes(ByteArray(16) { 11 })
+
+        val manager = createTestManager(
+            rootDir = tempFolder.root,
+            onCreateConversation = {},
+            onEngineClose = {},
+            streamBuilder = { _, prompt ->
+                if (prompt == Gemma4LiveTranslatorClient.buildDraftPrompt()) {
+                    flow { emit("EN: If you want to speak with our representative") }
+                } else {
+                    // Simulate Gemma-4 omitting ORIGINAL:/EN: tags on the complete Final turn
+                    flow { emit("If you want to speak with our representative, press one.") }
+                }
+            },
+        )
+        val client = manager.createLiveTranslator()
+        val ready = AtomicBoolean(false)
+        val events = mutableListOf<Triple<String, String?, Boolean>>()
+        client.connect(
+            listener = object : TranslatorListener {
+                override fun onPhaseChanged(phase: ConnectionPhase, errorMessage: String?) {
+                    if (phase == ConnectionPhase.READY) ready.set(true)
+                }
+
+                override fun onInputTranscript(text: String) = Unit
+                override fun onOutputTranslation(text: String, isTurnComplete: Boolean) = Unit
+                override fun onSegmentUpdate(
+                    segmentId: String,
+                    originalSpeech: String?,
+                    translatedEnglish: String?,
+                    isTurnComplete: Boolean,
+                    deferTts: Boolean,
+                ) {
+                    synchronized(events) {
+                        events.add(Triple(segmentId, translatedEnglish, isTurnComplete))
+                    }
+                }
+            },
+        )
+        while (!ready.get()) delay(10)
+
+        val voiced40ms = buildSinePcm(sampleCount = 640, amplitude = 2100.0)
+        val silent40ms = ByteArray(1280)
+        repeat(36) { client.sendPcm16kChunk(voiced40ms) }
+        repeat(14) { client.sendPcm16kChunk(silent40ms) }
+
+        val deadline = System.currentTimeMillis() + 2000L
+        while (synchronized(events) { events.none { it.third } } && (System.currentTimeMillis() < deadline)) {
+            delay(10)
+        }
+        val finalEvent = synchronized(events) { events.last { it.third } }
+        assertEquals("If you want to speak with our representative, press one.", finalEvent.second)
+
+        val splitTwoLine = Gemma4LiveTranslatorClient.parseUntaggedBilingualFallback(
+            "Se desidera parlare con un nostro addetto, digiti il tasto uno.\n" +
+                "If you want to speak with our representative, press one.",
+        )
+        assertEquals(
+            "Se desidera parlare con un nostro addetto, digiti il tasto uno." to
+                "If you want to speak with our representative, press one.",
+            splitTwoLine,
+        )
+
+        client.disconnect()
+        manager.unloadEngine()
     }
 
     @Test

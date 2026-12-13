@@ -589,7 +589,7 @@ class Gemma4AudioModelManager(
                         modelPath = modelFile.absolutePath,
                         backend = Backend.GPU(),
                         audioBackend = Backend.CPU(),
-                        maxNumTokens = 1024,
+                        maxNumTokens = 2048,
                         cacheDir = cacheDir.absolutePath,
                     )
                     val engine = Engine(gpuConfig)
@@ -605,7 +605,7 @@ class Gemma4AudioModelManager(
                 modelPath = modelFile.absolutePath,
                 backend = Backend.CPU(),
                 audioBackend = Backend.CPU(),
-                maxNumTokens = 1024,
+                maxNumTokens = 2048,
                 cacheDir = cacheDir.absolutePath,
             )
             val cpuEngine = Engine(cpuConfig)
