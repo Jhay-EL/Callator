@@ -12,7 +12,7 @@ enum class LiveTranslationEngine(
     val description: String,
 ) {
     ON_DEVICE_FAST(
-        shortLabel = "On-Device Fast (Recommended)",
+        shortLabel = "On-Device Fast",
         description = "Streaming Italian speech + instant offline ML Kit IT→EN (~20ms), keeping Gemini Nano NPU free for replies.",
     ),
     ON_DEVICE_CONTEXT_NANO(
@@ -20,27 +20,19 @@ enum class LiveTranslationEngine(
         description = "Streaming Italian speech + Gemini Nano context translation on AICore (uses AI Notes for names & terms).",
     ),
     ON_DEVICE_GEMMA4_AUDIO(
-        shortLabel = "Gemma 4 E2B Audio (Multimodal)",
-        description = "Single-model audio transcription + IT→EN translation on GPU/CPU (~2.59 GB). Auto-initializes when ringing.",
+        shortLabel = "Gemma 4 E2B Hybrid",
+        description = "Google on-device Speech Recognition + live preview + Gemma 4 E2B GPU text translation.",
+    ),
+    ON_DEVICE_PARAKEET_V3(
+        shortLabel = "Parakeet v3 + Silero VAD (Best Accuracy)",
+        description = "In-process NVIDIA Parakeet TDT v3 (Italian & English) + Silero VAD + Gemma 4 / ML Kit translation (~640 MB).",
     ),
 }
 
-enum class RingtoneMode(
-    val shortLabel: String,
-    val description: String,
-) {
-    SYSTEM_DEFAULT(
-        shortLabel = "System Default",
-        description = "Use your device's default incoming call ringtone.",
-    ),
-    CUSTOM(
-        shortLabel = "Custom Ringtone",
-        description = "Play a specific ringtone chosen from your device.",
-    ),
-    SILENT(
-        shortLabel = "Silent",
-        description = "Mute incoming call ringtone audio.",
-    ),
+enum class RingtoneMode {
+    SYSTEM_DEFAULT,
+    CUSTOM,
+    SILENT,
 }
 
 enum class CallAudioSourceOption(

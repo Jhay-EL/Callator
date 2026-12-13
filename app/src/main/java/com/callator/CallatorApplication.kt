@@ -11,6 +11,7 @@ import com.callator.network.Gemma4AudioModelManager
 import com.callator.network.LocalTtsAudioPlayer
 import com.callator.network.OnDeviceReplySuggestionClient
 import com.callator.network.OnDeviceTranslationManager
+import com.callator.network.ParakeetModelManager
 import com.callator.service.CallTranslationController
 import com.callator.shizuku.ShizukuAudioBridge
 import com.callator.telecom.CallRepository
@@ -42,6 +43,9 @@ class CallatorApplication : Application() {
         private set
 
     lateinit var gemma4AudioModelManager: Gemma4AudioModelManager
+        private set
+
+    lateinit var parakeetModelManager: ParakeetModelManager
         private set
 
     lateinit var localTtsAudioPlayer: LocalTtsAudioPlayer
@@ -80,6 +84,10 @@ class CallatorApplication : Application() {
             }
             refreshStatusAsync()
         }
+        onDeviceTranslationManager.attachGemma4ModelManager(gemma4AudioModelManager)
+        parakeetModelManager = ParakeetModelManager(context = this).apply {
+            refreshStatusAsync()
+        }
         localTtsAudioPlayer = LocalTtsAudioPlayer(this).apply {
             setEnabled(currentSettings.localTtsPlaybackEnabled)
         }
@@ -92,6 +100,7 @@ class CallatorApplication : Application() {
             onDeviceSuggestionClient = onDeviceSuggestionClient,
             onDeviceTranslationManager = onDeviceTranslationManager,
             gemma4AudioModelManager = gemma4AudioModelManager,
+            parakeetModelManager = parakeetModelManager,
             localTtsAudioPlayer = localTtsAudioPlayer
         )
         callRepository = CallRepository(

@@ -18,10 +18,13 @@ import com.callator.data.SettingsRepository
 import com.callator.network.ConnectionPhase
 import com.callator.network.Gemma4AudioModelManager
 import com.callator.network.Gemma4ReplySuggestionClient
+import com.callator.network.Gemma4TextTranslator
 import com.callator.network.LiveCallTranslator
 import com.callator.network.LocalTtsAudioPlayer
+import com.callator.network.OnDeviceLocalStatus
 import com.callator.network.OnDeviceReplySuggestionClient
 import com.callator.network.OnDeviceTranslationManager
+import com.callator.network.ParakeetModelManager
 import com.callator.network.ReplyPromptSupport
 import com.callator.network.ReplySuggestion
 import com.callator.network.SuggestionResult
@@ -102,7 +105,10 @@ class CallTranslationController(
     private val gemma4AudioModelManager: Gemma4AudioModelManager? = null,
     private val gemma4ReplySuggestionClient: Gemma4ReplySuggestionClient? =
         gemma4AudioModelManager?.createReplySuggestionClient(),
+    private val parakeetModelManager: ParakeetModelManager? = null,
 ) {
+    private val gemma4TextTranslator: Gemma4TextTranslator? =
+        gemma4AudioModelManager?.let { Gemma4TextTranslator(modelManager = it, preferGpu = true) }
     private val recorder = CallRecorder(context)
     private val audioManager = runCatching {
         context.getSystemService(AudioManager::class.java)
@@ -154,7 +160,13 @@ class CallTranslationController(
             triedVoiceCallFallback = false
             _uiState.value = TranslationUiState(callDirection = direction)
         }
-        onDeviceTranslationManager.warmupAsync()
+        val enginePref = settingsRepository.settings.value.translationEngine
+        if ((enginePref != LiveTranslationEngine.ON_DEVICE_GEMMA4_AUDIO) &&
+            (enginePref != LiveTranslationEngine.ON_DEVICE_PARAKEET_V3)
+        ) {
+            onDeviceTranslationManager.warmupAsync()
+        }
+        warmupParakeetEngineIfSelected()
         warmupGemma4EngineIfSelected()
         shizukuAudioBridge?.prewarmService()
         warmupOnDeviceSuggestionsIfNeeded()
@@ -168,21 +180,41 @@ class CallTranslationController(
                 _uiState.value = _uiState.value.copy(callDirection = direction)
             }
         }
-        onDeviceTranslationManager.warmupAsync()
+        val enginePref = settingsRepository.settings.value.translationEngine
+        if ((enginePref != LiveTranslationEngine.ON_DEVICE_GEMMA4_AUDIO) &&
+            (enginePref != LiveTranslationEngine.ON_DEVICE_PARAKEET_V3)
+        ) {
+            onDeviceTranslationManager.warmupAsync()
+        }
+        warmupParakeetEngineIfSelected()
         warmupGemma4EngineIfSelected()
         shizukuAudioBridge?.prewarmService()
         warmupOnDeviceSuggestionsIfNeeded()
         scheduleOpeningSuggestionIfNeeded()
     }
 
+    @Suppress("DeferredResultUnused")
+    private fun warmupParakeetEngineIfSelected() {
+        val mgr = parakeetModelManager ?: return
+        mgr.cancelIdleRelease()
+        if ((settingsRepository.settings.value.translationEngine == LiveTranslationEngine.ON_DEVICE_PARAKEET_V3) &&
+            mgr.isModelAvailableOnDisk()
+        ) {
+            mgr.ensureInitializedAsync()
+        }
+    }
+
+    @Suppress("DeferredResultUnused")
     private fun warmupGemma4EngineIfSelected() {
         val mgr = gemma4AudioModelManager ?: return
         mgr.cancelIdleRelease()
-        val settingsSnapshot = settingsRepository.settings.value
-        val needsGemma4 = (settingsSnapshot.translationEngine == LiveTranslationEngine.ON_DEVICE_GEMMA4_AUDIO) ||
-            (settingsSnapshot.aiSuggestionsEnabled && (settingsSnapshot.aiSuggestionEngine == AiSuggestionEngine.GEMMA4))
-        if (needsGemma4 && mgr.isModelAvailableOnDisk()) {
-            mgr.ensureInitializedAsync(preferGpu = true)
+        with(settingsRepository.settings.value) {
+            val needsGemma4 = (translationEngine == LiveTranslationEngine.ON_DEVICE_GEMMA4_AUDIO) ||
+                (translationEngine == LiveTranslationEngine.ON_DEVICE_PARAKEET_V3) ||
+                (aiSuggestionsEnabled && (aiSuggestionEngine == AiSuggestionEngine.GEMMA4))
+            if (needsGemma4 && mgr.isModelAvailableOnDisk()) {
+                mgr.ensureInitializedAsync(preferGpu = true)
+            }
         }
     }
 
@@ -196,24 +228,57 @@ class CallTranslationController(
             val preferNanoContext = translationEngine == LiveTranslationEngine.ON_DEVICE_CONTEXT_NANO
             val contextNote = resolveTranslationContextNote(settingsSnapshot)
             val gemma4Mgr = gemma4AudioModelManager
+            val parakeetMgr = parakeetModelManager
+            val useParakeet = (translationEngine == LiveTranslationEngine.ON_DEVICE_PARAKEET_V3) &&
+                (parakeetMgr?.isModelAvailableOnDisk() == true)
             val useGemma4 = (translationEngine == LiveTranslationEngine.ON_DEVICE_GEMMA4_AUDIO) &&
                 (gemma4Mgr?.isModelAvailableOnDisk() == true)
             val engineLabel = when {
+                useParakeet -> translationEngine.shortLabel
                 useGemma4 -> translationEngine.shortLabel
+                translationEngine == LiveTranslationEngine.ON_DEVICE_PARAKEET_V3 ->
+                    "${LiveTranslationEngine.ON_DEVICE_FAST.shortLabel} (Parakeet not downloaded)"
                 translationEngine == LiveTranslationEngine.ON_DEVICE_GEMMA4_AUDIO ->
                     "${LiveTranslationEngine.ON_DEVICE_FAST.shortLabel} (Gemma 4 fallback)"
                 else -> translationEngine.shortLabel
             }
 
-            onDeviceTranslationManager.warmupAsync()
+            if (!useGemma4 && !useParakeet) {
+                onDeviceTranslationManager.warmupAsync()
+            }
             warmupOnDeviceSuggestionsIfNeeded()
-            val client: LiveCallTranslator = if (useGemma4) {
-                checkNotNull(gemma4Mgr).cancelIdleRelease()
-                gemma4Mgr.createLiveTranslator(preferGpu = true)
-            } else {
-                onDeviceTranslationManager.createLiveTranslator(
-                    preferNanoContext = preferNanoContext,
-                )
+            val usingHybridGemma4 = useGemma4 &&
+                (onDeviceTranslationManager.status.value !is OnDeviceLocalStatus.Unavailable)
+            val client: LiveCallTranslator = when {
+                useParakeet -> {
+                    parakeetMgr.cancelIdleRelease()
+                    gemma4Mgr?.takeIf { it.isModelAvailableOnDisk() }?.cancelIdleRelease()
+                    parakeetMgr.createLiveTranslator(
+                        onDeviceTranslationManager = onDeviceTranslationManager,
+                        gemma4TextTranslator = gemma4TextTranslator?.takeIf {
+                            gemma4Mgr?.isModelAvailableOnDisk() == true
+                        },
+                    )
+                }
+
+                useGemma4 -> {
+                    gemma4Mgr.cancelIdleRelease()
+                    onDeviceTranslationManager.attachGemma4ModelManager(gemma4Mgr)
+                    if (usingHybridGemma4) {
+                        onDeviceTranslationManager.createLiveTranslator(
+                            preferNanoContext = false,
+                            preferGemma4Text = true,
+                        )
+                    } else {
+                        gemma4Mgr.createLiveTranslator(preferGpu = true)
+                    }
+                }
+
+                else -> {
+                    onDeviceTranslationManager.createLiveTranslator(
+                        preferNanoContext = preferNanoContext,
+                    )
+                }
             }
             localTtsAudioPlayer?.setEnabled(settingsSnapshot.localTtsPlaybackEnabled)
             activeClient?.disconnect()
@@ -265,14 +330,26 @@ class CallTranslationController(
                             }
 
                             ConnectionPhase.ERROR -> {
-                                synchronized(lock) {
-                                    _uiState.value = _uiState.value.copy(
-                                        isTranslating = false,
-                                        phase = ConnectionPhase.ERROR,
-                                        statusNote = null,
-                                        errorMessage = errorMessage ?: "Translation connection error",
+                                val canFallbackToGemmaAudio = usingHybridGemma4 &&
+                                    ((errorMessage?.contains("binderDied", ignoreCase = true) == true) ||
+                                        (errorMessage?.contains("UNAVAILABLE", ignoreCase = true) == true))
+                                if (canFallbackToGemmaAudio) {
+                                    Log.w(TAG, "Hybrid ASR unavailable ($errorMessage); falling back to Gemma-4 Audio")
+                                    fallbackToPureGemma4Audio(
+                                        gemma4Mgr = gemma4Mgr,
+                                        audioOption = audioOption,
+                                        contextNote = contextNote,
                                     )
-                                    stopShizukuIfIdleLocked()
+                                } else {
+                                    synchronized(lock) {
+                                        _uiState.value = _uiState.value.copy(
+                                            isTranslating = false,
+                                            phase = ConnectionPhase.ERROR,
+                                            statusNote = null,
+                                            errorMessage = errorMessage ?: "Translation connection error",
+                                        )
+                                        stopShizukuIfIdleLocked()
+                                    }
                                 }
                             }
                         }
@@ -289,6 +366,96 @@ class CallTranslationController(
                     override fun onOutputTranslation(text: String, isTurnComplete: Boolean) {
                         appendEnglishTranslation(text, isTurnComplete)
                     }
+
+                    override fun onSegmentUpdate(
+                        segmentId: String,
+                        originalSpeech: String?,
+                        translatedEnglish: String?,
+                        isTurnComplete: Boolean,
+                        deferTts: Boolean,
+                    ) {
+                        upsertCaptionSegment(
+                            segmentId = segmentId,
+                            originalSpeech = originalSpeech,
+                            translatedEnglish = translatedEnglish,
+                            isTurnComplete = isTurnComplete,
+                            deferTts = deferTts,
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    private fun fallbackToPureGemma4Audio(
+        gemma4Mgr: Gemma4AudioModelManager,
+        audioOption: CallAudioSourceOption,
+        contextNote: String,
+    ) {
+        synchronized(lock) {
+            activeClient?.disconnect()
+            onDeviceTranslationManager.releaseCallWarmup()
+            gemma4Mgr.cancelIdleRelease()
+            val fallbackClient = gemma4Mgr.createLiveTranslator(preferGpu = true)
+            activeClient = fallbackClient
+            _uiState.value = _uiState.value.copy(
+                isTranslating = true,
+                phase = ConnectionPhase.CONNECTING,
+                statusNote = "Switching to Gemma 4 Audio (${audioOption.label})...",
+                errorMessage = null,
+            )
+            fallbackClient.connect(
+                targetLanguageCode = "en",
+                contextNote = contextNote,
+                listener = object : TranslatorListener {
+                    override fun onPhaseChanged(phase: ConnectionPhase, errorMessage: String?) {
+                        when (phase) {
+                            ConnectionPhase.CONNECTING -> {
+                                _uiState.value = _uiState.value.copy(
+                                    phase = ConnectionPhase.CONNECTING,
+                                    statusNote = "Connecting Gemma 4 Audio...",
+                                    errorMessage = null,
+                                )
+                            }
+
+                            ConnectionPhase.READY -> {
+                                _uiState.value = _uiState.value.copy(
+                                    phase = ConnectionPhase.READY,
+                                    statusNote = "Gemma 4 Audio listening (${audioOption.name})...",
+                                    errorMessage = null,
+                                )
+                                ensureShizukuCaptureRunning(audioOption.audioSource)
+                            }
+
+                            ConnectionPhase.DISCONNECTED -> {
+                                synchronized(lock) {
+                                    _uiState.value = _uiState.value.copy(
+                                        isTranslating = false,
+                                        phase = ConnectionPhase.DISCONNECTED,
+                                        statusNote = null,
+                                    )
+                                    stopShizukuIfIdleLocked()
+                                }
+                            }
+
+                            ConnectionPhase.ERROR -> {
+                                synchronized(lock) {
+                                    _uiState.value = _uiState.value.copy(
+                                        isTranslating = false,
+                                        phase = ConnectionPhase.ERROR,
+                                        statusNote = null,
+                                        errorMessage = errorMessage ?: "Gemma 4 Audio failed",
+                                    )
+                                    stopShizukuIfIdleLocked()
+                                }
+                            }
+                        }
+                    }
+
+                    override fun onInputTranscript(text: String) = appendOriginalTranscript(text)
+                    override fun onPendingInputTranscript(text: String) = replacePendingOriginalTranscript(text)
+                    override fun onOutputTranslation(text: String, isTurnComplete: Boolean) =
+                        appendEnglishTranslation(text, isTurnComplete)
 
                     override fun onSegmentUpdate(
                         segmentId: String,
@@ -418,12 +585,13 @@ class CallTranslationController(
 
         if (cleanIntention.isNotEmpty() && !settingsRepository.settings.value.aiSuggestionsEnabled) {
             settingsRepository.setAiSuggestionsEnabled(enabled = true)
-            warmupOnDeviceSuggestionsIfNeeded()
         }
 
         if (!settingsRepository.settings.value.aiSuggestionsEnabled) {
             return
         }
+
+        warmupOnDeviceSuggestionsIfNeeded()
 
         if (captionsSnapshot.isEmpty()) {
             scheduleOpeningSuggestionIfNeeded()
@@ -538,6 +706,7 @@ class CallTranslationController(
             shizukuAudioBridge?.stopCapture()
             onDeviceTranslationManager.releaseCallWarmup()
             gemma4AudioModelManager?.scheduleIdleRelease()
+            parakeetModelManager?.scheduleIdleRelease()
 
             val captionsSnapshot = _uiState.value.captions
             val intentionSnapshot = _uiState.value.activeIntention.trim().takeIf { it.isNotEmpty() }
@@ -550,6 +719,7 @@ class CallTranslationController(
         }
     }
 
+    @Suppress("DeferredResultUnused")
     private fun warmupOnDeviceSuggestionsIfNeeded() {
         with(settingsRepository.settings.value) {
             if (!aiSuggestionsEnabled) return
@@ -560,11 +730,15 @@ class CallTranslationController(
                 return
             }
             onDeviceSuggestionClient.setPreferFastNpu(aiSuggestionEngine == AiSuggestionEngine.NANO_FAST)
-            onDeviceSuggestionClient.warmupAsync(
-                userNotepad = resolveEffectiveNotepad(),
-                language = aiSuggestionLanguage,
-                tone = aiSuggestionTone,
-            )
+            with(_uiState.value) {
+                onDeviceSuggestionClient.warmupAsync(
+                    userNotepad = resolveEffectiveNotepad(),
+                    language = aiSuggestionLanguage,
+                    tone = aiSuggestionTone,
+                    callIntention = activeIntention,
+                    callDirection = callDirection,
+                )
+            }
         }
     }
 
@@ -726,6 +900,7 @@ class CallTranslationController(
             shizukuAudioBridge?.stopCapture()
             onDeviceTranslationManager.releaseCallWarmup()
             gemma4AudioModelManager?.scheduleIdleRelease()
+            parakeetModelManager?.scheduleIdleRelease()
         }
     }
 
@@ -887,9 +1062,10 @@ class CallTranslationController(
 
     private fun currentOpeningKeyLocked(): String = with(settingsRepository.settings.value) {
         val profileId = aiContextRepository.state.value.activeProfileId
+        val notesHash = aiContextRepository.getActiveContextText().hashCode()
         val intention = _uiState.value.activeIntention.trim()
         val direction = _uiState.value.callDirection
-        "$profileId|$intention|${direction.name}|${aiSuggestionLanguage.name}|${aiSuggestionTone.name}"
+        "$profileId|$notesHash|$intention|${direction.name}|${aiSuggestionLanguage.name}|${aiSuggestionTone.name}"
     }
 
     private fun scheduleOpeningSuggestionIfNeeded() {
@@ -1002,9 +1178,18 @@ class CallTranslationController(
         val groupId = "sug-$requestSeq"
         val triggerPrompt = if (isOpeningTurn) {
             if (activeIntention.isNotBlank()) {
-                "Opening · ${activeIntention.take(60)}"
+                val presetTitle = synchronized(lock) { _uiState.value.activeIntentionId }
+                    ?.let { id -> callIntentionRepository?.state?.value?.presets?.firstOrNull { (presetId) -> presetId == id }?.title }
+                val label = presetTitle?.takeIf { it.isNotBlank() } ?: activeIntention.take(60)
+                "Opening · $label"
             } else {
-                "Call opening"
+                val activeProfileTitle = aiContextRepository.getActiveProfileTitle().trim()
+                val hasCustomNotes = AiContextRepository.hasPopulatedContent(aiContextRepository.getActiveContextText())
+                if (hasCustomNotes && activeProfileTitle.isNotBlank()) {
+                    "Call opening · $activeProfileTitle"
+                } else {
+                    "Call opening"
+                }
             }
         } else {
             captions.last().let { (_, translatedEnglish, originalSpeech) ->
@@ -1044,8 +1229,8 @@ class CallTranslationController(
         }
 
         val result = if (gemma4Ready) {
-            checkNotNull(gemma4AudioModelManager).cancelIdleRelease()
-            val gemmaResult = checkNotNull(gemma4ReplySuggestionClient).generateSuggestions(
+            gemma4AudioModelManager.cancelIdleRelease()
+            val gemmaResult = gemma4ReplySuggestionClient.generateSuggestions(
                 userNotepad = notepad,
                 recentTurns = recent,
                 latestTurn = latest,
@@ -1055,11 +1240,10 @@ class CallTranslationController(
                 callDirection = activeDirection,
                 isOpeningTurn = isOpeningTurn,
                 bypassOpeningCache = bypassOpeningCache,
-                onPartialSuggestions = { partial -> emitPartial(partial, sourceLabel) },
-            )
+            ) { partial -> emitPartial(partial, sourceLabel) }
             if (gemmaResult is SuggestionResult.Error) {
                 sourceLabel = "Nano Fast (Gemma 4 fallback)"
-                onDeviceSuggestionClient.setPreferFastNpu(true)
+                onDeviceSuggestionClient.setPreferFastNpu(enabled = true)
                 onDeviceSuggestionClient.generateSuggestions(
                     userNotepad = notepad,
                     recentTurns = recent,
@@ -1070,8 +1254,7 @@ class CallTranslationController(
                     callDirection = activeDirection,
                     isOpeningTurn = isOpeningTurn,
                     bypassOpeningCache = bypassOpeningCache,
-                    onPartialSuggestions = { partial -> emitPartial(partial, sourceLabel) },
-                )
+                ) { partial -> emitPartial(partial, sourceLabel) }
             } else {
                 gemmaResult
             }
@@ -1086,8 +1269,7 @@ class CallTranslationController(
                 callDirection = activeDirection,
                 isOpeningTurn = isOpeningTurn,
                 bypassOpeningCache = bypassOpeningCache,
-                onPartialSuggestions = { partial -> emitPartial(partial, sourceLabel) },
-            )
+            ) { partial -> emitPartial(partial, sourceLabel) }
         }
 
         synchronized(lock) {

@@ -80,6 +80,7 @@ import com.callator.data.RingtoneMode
 import com.callator.network.Gemma4ModelStatus
 import com.callator.network.OnDeviceAiStatus
 import com.callator.network.OnDeviceLocalStatus
+import com.callator.network.ParakeetModelStatus
 
 enum class SettingsPage(
     val title: String,
@@ -111,6 +112,7 @@ fun SettingsScreen(
     onDeviceStatus: OnDeviceAiStatus,
     onDeviceLocalStatus: OnDeviceLocalStatus,
     gemma4Status: Gemma4ModelStatus,
+    parakeetStatus: ParakeetModelStatus,
     isRingtonePreviewPlaying: Boolean,
     onNavigate: (SettingsPage) -> Unit,
     onSelectTranslationEngine: (LiveTranslationEngine) -> Unit,
@@ -124,6 +126,11 @@ fun SettingsScreen(
     onUnloadGemma4: () -> Unit,
     onCancelGemma4Transfer: () -> Unit,
     onDeleteGemma4: () -> Unit,
+    onDownloadParakeet: () -> Unit,
+    onCancelParakeetDownload: () -> Unit,
+    onWarmupParakeet: () -> Unit,
+    onUnloadParakeet: () -> Unit,
+    onDeleteParakeet: () -> Unit,
     onSelectRingtoneMode: (RingtoneMode) -> Unit,
     onPickCustomRingtone: () -> Unit,
     onToggleRingtonePreview: () -> Unit,
@@ -171,6 +178,7 @@ fun SettingsScreen(
                 settings = settings,
                 onDeviceLocalStatus = onDeviceLocalStatus,
                 gemma4Status = gemma4Status,
+                parakeetStatus = parakeetStatus,
                 onSelectTranslationEngine = onSelectTranslationEngine,
                 onToggleUseAiNotesForTranslation = onToggleUseAiNotesForTranslation,
                 onToggleLocalTtsPlayback = onToggleLocalTtsPlayback,
@@ -182,6 +190,11 @@ fun SettingsScreen(
                 onUnloadGemma4 = onUnloadGemma4,
                 onCancelGemma4Transfer = onCancelGemma4Transfer,
                 onDeleteGemma4 = onDeleteGemma4,
+                onDownloadParakeet = onDownloadParakeet,
+                onCancelParakeetDownload = onCancelParakeetDownload,
+                onWarmupParakeet = onWarmupParakeet,
+                onUnloadParakeet = onUnloadParakeet,
+                onDeleteParakeet = onDeleteParakeet,
             )
 
             SettingsPage.Ringtone -> RingtoneSubPage(
@@ -317,6 +330,7 @@ private fun TranslationSubPage(
     settings: AppSettings,
     onDeviceLocalStatus: OnDeviceLocalStatus,
     gemma4Status: Gemma4ModelStatus,
+    parakeetStatus: ParakeetModelStatus,
     onSelectTranslationEngine: (LiveTranslationEngine) -> Unit,
     onToggleUseAiNotesForTranslation: (Boolean) -> Unit,
     onToggleLocalTtsPlayback: (Boolean) -> Unit,
@@ -328,6 +342,11 @@ private fun TranslationSubPage(
     onUnloadGemma4: () -> Unit,
     onCancelGemma4Transfer: () -> Unit,
     onDeleteGemma4: () -> Unit,
+    onDownloadParakeet: () -> Unit,
+    onCancelParakeetDownload: () -> Unit,
+    onWarmupParakeet: () -> Unit,
+    onUnloadParakeet: () -> Unit,
+    onDeleteParakeet: () -> Unit,
 ) {
     val engines = LiveTranslationEngine.entries
 
@@ -375,11 +394,27 @@ private fun TranslationSubPage(
                         LiveTranslationEngine.ON_DEVICE_CONTEXT_NANO ->
                             "Always enabled automatically when Nano Context Translation is selected."
                         LiveTranslationEngine.ON_DEVICE_GEMMA4_AUDIO ->
-                            "Feeds AI Notes names & terminology into Gemma 4 E2B audio transcription + translation prompts."
+                            "Feeds AI Notes names & terminology into Gemma 4 E2B translation prompts."
+                        LiveTranslationEngine.ON_DEVICE_PARAKEET_V3 ->
+                            "Feeds AI Notes names & terminology into Gemma 4 / ML Kit translation after Parakeet v3 transcription."
                     },
                     checked = settings.useAiNotesForTranslation ||
                         (settings.translationEngine == LiveTranslationEngine.ON_DEVICE_CONTEXT_NANO),
                     onCheckedChange = onToggleUseAiNotesForTranslation,
+                )
+            }
+        }
+
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                SettingsSectionHeader("Parakeet TDT v3 + Silero VAD (~640 MB)")
+                ParakeetModelCard(
+                    status = parakeetStatus,
+                    onDownload = onDownloadParakeet,
+                    onCancelDownload = onCancelParakeetDownload,
+                    onWarmup = onWarmupParakeet,
+                    onUnload = onUnloadParakeet,
+                    onDelete = onDeleteParakeet,
                 )
             }
         }
@@ -407,6 +442,212 @@ private fun TranslationSubPage(
                     status = onDeviceLocalStatus,
                     onAction = onPrepareOnDeviceLocalTranslation,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ParakeetModelCard(
+    status: ParakeetModelStatus,
+    onDownload: () -> Unit,
+    onCancelDownload: () -> Unit,
+    onWarmup: () -> Unit,
+    onUnload: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val (headline, detail, accentColor) = when (status) {
+        ParakeetModelStatus.Checking -> Triple(
+            "Checking Parakeet v3 + Silero VAD...",
+            "Scanning local app storage for ONNX weights.",
+            MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        ParakeetModelStatus.NotInstalled -> Triple(
+            "Parakeet TDT v3 not downloaded",
+            "Download ~640 MB (Silero VAD + Parakeet v3 INT8, Italian & English) for fast in-process call speech recognition.",
+            MaterialTheme.colorScheme.primary,
+        )
+
+        is ParakeetModelStatus.Downloading -> {
+            val pct = status.totalBytes?.takeIf { it > 0L }?.let { total ->
+                " (${((status.downloadedBytes * 100L) / total).coerceIn(0L, 100L)}%)"
+            }.orEmpty()
+            Triple(
+                "Downloading ${status.fileIndex}/${status.totalFiles}: ${status.fileLabel}$pct",
+                "Resumable download directly from official releases.",
+                MaterialTheme.colorScheme.primary,
+            )
+        }
+
+        is ParakeetModelStatus.ReadyOnDisk -> Triple(
+            "Parakeet v3 ready (${status.totalSizeBytes / (1024 * 1024)} MB)",
+            "Auto-loads on ring/dial and stays warm for 5 minutes after each call.",
+            MaterialTheme.colorScheme.primary,
+        )
+
+        is ParakeetModelStatus.Initializing -> Triple(
+            "Loading Parakeet v3 + Silero VAD...",
+            "Preparing ONNX Runtime session in memory.",
+            Color(0xFFF59E0B),
+        )
+
+        is ParakeetModelStatus.WarmReady -> Triple(
+            "Parakeet v3 warm & ready",
+            "Loaded in memory (${status.totalSizeBytes / (1024 * 1024)} MB on disk) for instant call start.",
+            Color(0xFF22C55E),
+        )
+
+        is ParakeetModelStatus.Error -> Triple(
+            "Parakeet v3 error",
+            status.message,
+            MaterialTheme.colorScheme.error,
+        )
+    }
+
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.GraphicEq,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(22.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = headline,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = detail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            if (status is ParakeetModelStatus.Downloading) {
+                val total = status.totalBytes
+                if ((total != null) && (total > 0L)) {
+                    LinearProgressIndicator(
+                        progress = { (status.downloadedBytes.toFloat() / total.toFloat()).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+            } else if (status is ParakeetModelStatus.Initializing) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                when (status) {
+                    is ParakeetModelStatus.NotInstalled, is ParakeetModelStatus.Error -> {
+                        FilledTonalButton(
+                            onClick = onDownload,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Download,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Download (~640 MB)")
+                        }
+                    }
+
+                    is ParakeetModelStatus.Downloading -> {
+                        FilledTonalButton(
+                            onClick = onCancelDownload,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Cancel")
+                        }
+                    }
+
+                    is ParakeetModelStatus.ReadyOnDisk -> {
+                        FilledTonalButton(
+                            onClick = onWarmup,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Pre-Load")
+                        }
+                        FilledTonalButton(
+                            onClick = onDelete,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Delete Parakeet model",
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+
+                    is ParakeetModelStatus.WarmReady -> {
+                        FilledTonalButton(
+                            onClick = onUnload,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Memory,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Unload RAM")
+                        }
+                        FilledTonalButton(
+                            onClick = onDelete,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Delete Parakeet model",
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+
+                    else -> Unit
+                }
             }
         }
     }

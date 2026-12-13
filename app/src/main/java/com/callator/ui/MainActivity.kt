@@ -206,6 +206,7 @@ private fun DialerMainScreen(
     val onDeviceStatus by app.onDeviceSuggestionClient.status.collectAsState()
     val onDeviceLocalStatus by app.onDeviceTranslationManager.status.collectAsState()
     val gemma4Status by app.gemma4AudioModelManager.status.collectAsState()
+    val parakeetStatus by app.parakeetModelManager.status.collectAsState()
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var mainDestination by rememberSaveable { mutableStateOf(MainDestination.Tabs) }
@@ -952,6 +953,7 @@ private fun DialerMainScreen(
                             onDeviceStatus = onDeviceStatus,
                             onDeviceLocalStatus = onDeviceLocalStatus,
                             gemma4Status = gemma4Status,
+                            parakeetStatus = parakeetStatus,
                             isRingtonePreviewPlaying = isRingtonePreviewPlaying,
                             onNavigate = { settingsPage = it },
                             onSelectTranslationEngine = app.translationController::setTranslationEngine,
@@ -984,6 +986,21 @@ private fun DialerMainScreen(
                             onCancelGemma4Transfer = app.gemma4AudioModelManager::cancelTransfer,
                             onDeleteGemma4 = {
                                 app.gemma4AudioModelManager.deleteModel()
+                            },
+                            onDownloadParakeet = {
+                                app.parakeetModelManager.downloadModelsAsync {
+                                    app.translationController.setTranslationEngine(
+                                        LiveTranslationEngine.ON_DEVICE_PARAKEET_V3,
+                                    )
+                                }
+                            },
+                            onCancelParakeetDownload = app.parakeetModelManager::cancelDownload,
+                            onWarmupParakeet = {
+                                app.parakeetModelManager.ensureInitializedAsync()
+                            },
+                            onUnloadParakeet = app.parakeetModelManager::unloadEngine,
+                            onDeleteParakeet = {
+                                app.parakeetModelManager.deleteModels()
                             },
                             onSelectRingtoneMode = { mode ->
                                 ringtonePreviewPlayer.stop()
