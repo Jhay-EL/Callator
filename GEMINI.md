@@ -1,8 +1,12 @@
 ---
-description: Prompt-engineering and speaker-role guardrails for Callator on-device AI replies and live translation.
+description: Prompt-engineering, speaker-role guardrails, and build workflow rules for Callator.
 ---
 
-# Callator AI Role & Prompt Rules
+# Callator Project Rules
+
+## Build & Deployment Workflow
+- **Do NOT build APKs (`assembleDebug` / `assembleRelease`) or run `adb install`** after code changes unless the user explicitly asks for an APK build or install. The user builds and runs the app manually from Android Studio for faster iteration.
+- When verifying changes, run only targeted compilation or unit tests (`testDebugUnitTest` / `compileDebugKotlin`) if needed—skip `assembleDebug` and `adb install`.
 
 ## Speaker Role Invariant
 - In all AI Reply prompts (`ReplyPromptSupport`, `OnDeviceReplySuggestionClient`, `CallTranslationController`), **the user (`USER NOTEPAD`) is always the first-person speaker (`I`/`io`)**, never an AI assistant or the business/staff on the other end of the line.
