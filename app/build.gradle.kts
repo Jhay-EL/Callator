@@ -60,6 +60,7 @@ dependencies {
     implementation(libs.mlkit.genai.speech.recognition)
     implementation(libs.mlkit.translate)
     implementation(libs.litertlm.android)
+    implementation(files("libs/sherpa-onnx-2.0.4.aar"))
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
 
