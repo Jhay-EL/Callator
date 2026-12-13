@@ -22,7 +22,6 @@ import androidx.compose.material.icons.automirrored.filled.CallMerge
 import androidx.compose.material.icons.automirrored.filled.Message
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AddIcCall
-import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.FiberManualRecord
@@ -74,8 +73,8 @@ private data class CallControlTileSpec(
 
 /**
  * Primary phone call screen (Page 0): displays caller identity, timer, optional Add-to-Contact
- * pill for unsaved numbers, conference/swap bar, in-call action tiles (including Bluetooth only
- * when a headset is connected), and the End Call button.
+ * pill for unsaved numbers, conference/swap bar, a 3x3 grid of in-call action tiles, and the
+ * End Call button.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -87,7 +86,6 @@ fun InCallPrimaryPage(
     onToggleMute: () -> Unit,
     onOpenKeypad: () -> Unit,
     onToggleSpeaker: () -> Unit,
-    onToggleBluetooth: () -> Unit,
     onToggleHold: () -> Unit,
     onOpenAddCall: () -> Unit,
     onMergeCalls: () -> Unit,
@@ -147,14 +145,9 @@ fun InCallPrimaryPage(
     val isSpeakerOn = call?.isSpeakerOn == true
     val isOnHold = call?.isOnHold == true
     val canHold = (call?.canHold == true) || isOnHold
-    val isBluetoothAvailable = call?.isBluetoothAvailable == true
-    val isBluetoothOn = call?.isBluetoothOn == true
     val canMerge = call?.canMergeCalls == true
     val isLowSignalActive = call?.isLowSignalActive == true
     val canLowSignal = (call != null) && (call.status != CallUiStatus.DISCONNECTED)
-    val bluetoothLabel = call?.bluetoothDeviceName
-        ?.takeIf { it.isNotBlank() && (it.length <= 12) }
-        ?: "Bluetooth"
 
     val muteTile = CallControlTileSpec(
         icon = if (isMuted) Icons.Default.MicOff else Icons.Default.Mic,
@@ -172,14 +165,6 @@ fun InCallPrimaryPage(
         label = "Speaker",
         active = isSpeakerOn,
         onClick = onToggleSpeaker,
-    )
-    val bluetoothTile = CallControlTileSpec(
-        icon = Icons.Default.Bluetooth,
-        label = bluetoothLabel,
-        active = isBluetoothOn,
-        activeContainerColor = Color(0xFF2563EB),
-        activeContentColor = Color.White,
-        onClick = onToggleBluetooth,
     )
     val holdTile = CallControlTileSpec(
         icon = if (isOnHold) Icons.Default.PlayArrow else Icons.Default.Pause,
@@ -237,19 +222,11 @@ fun InCallPrimaryPage(
         onHoldChanged = onSetLowSignal,
     )
 
-    val tileRows = if (isBluetoothAvailable) {
-        listOf(
-            listOf(muteTile, speakerTile, bluetoothTile),
-            listOf(keypadTile, holdTile, addOrMergeTile),
-            listOf(translateTile, recordTile, messageTile, lowSignalTile),
-        )
-    } else {
-        listOf(
-            listOf(muteTile, keypadTile, speakerTile),
-            listOf(holdTile, addOrMergeTile, translateTile),
-            listOf(recordTile, messageTile, lowSignalTile),
-        )
-    }
+    val tileRows = listOf(
+        listOf(muteTile, keypadTile, speakerTile),
+        listOf(holdTile, addOrMergeTile, translateTile),
+        listOf(recordTile, messageTile, lowSignalTile),
+    )
 
     Column(
         modifier = modifier

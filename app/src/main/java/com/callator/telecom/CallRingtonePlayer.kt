@@ -27,6 +27,7 @@ class CallRingtonePlayer(context: Context) {
     private var activeRingtone: Ringtone? = null
     private var isRingingActive: Boolean = false
 
+    @Suppress("unused")
     fun startRinging(settings: AppSettings) {
         synchronized(lock) {
             if (isRingingActive) return

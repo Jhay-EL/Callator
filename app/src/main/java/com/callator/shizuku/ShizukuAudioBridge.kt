@@ -23,6 +23,7 @@ import rikka.shizuku.Shizuku
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import kotlin.time.Duration.Companion.milliseconds
 
 enum class ShizukuStatus {
     NOT_INSTALLED,
@@ -390,7 +391,7 @@ class ShizukuAudioBridge(private val context: Context) {
                 }
             }
             onProgress(copied, expectedTotalBytes)
-            if (copied <= 0L || ((expectedTotalBytes > 0L) && (copied != expectedTotalBytes))) {
+            if ((copied <= 0L) || ((expectedTotalBytes > 0L) && (copied != expectedTotalBytes))) {
                 partFile.delete()
                 Result.failure(
                     IOException("Incomplete Edge Gallery copy ($copied / $expectedTotalBytes bytes)"),
@@ -438,7 +439,7 @@ class ShizukuAudioBridge(private val context: Context) {
                 waiter.complete(null)
             }
         }
-        val result = withTimeoutOrNull(timeoutMs) { waiter.await() }
+        val result = withTimeoutOrNull(timeoutMs.milliseconds) { waiter.await() }
         if (result == null) {
             synchronized(bridgeLock) {
                 pendingServiceWaiters.remove(waiter)

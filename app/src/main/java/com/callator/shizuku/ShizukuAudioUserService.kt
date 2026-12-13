@@ -225,7 +225,7 @@ class ShizukuAudioUserService(private val serviceContext: Context?) : ICallerAud
             collectGemma4Models(root, depth = 0, visited = visited, out = candidates)
         }
         val best = candidates.maxWithOrNull(
-            compareBy<File>(
+            compareBy(
                 { !it.name.lowercase().contains("uncompiled") && !it.name.lowercase().contains("tensor") },
                 { it.length() },
             ),
@@ -233,6 +233,7 @@ class ShizukuAudioUserService(private val serviceContext: Context?) : ICallerAud
         return "${best.absolutePath}|${best.length()}"
     }
 
+    @SuppressLint("SdCardPath")
     override fun copyFileToPipe(sourcePath: String?, writePipe: ParcelFileDescriptor?): String? {
         if (writePipe == null) return "Write pipe is null"
         if (sourcePath.isNullOrBlank()) {
@@ -241,7 +242,7 @@ class ShizukuAudioUserService(private val serviceContext: Context?) : ICallerAud
         }
         val file = File(sourcePath)
         val canonical = runCatching { file.canonicalPath }.getOrNull()
-        val allowed = canonical != null && (
+        val allowed = (canonical != null) && (
             canonical.startsWith("/storage/emulated/") ||
                 canonical.startsWith("/sdcard/")
             )
@@ -359,6 +360,7 @@ class ShizukuAudioUserService(private val serviceContext: Context?) : ICallerAud
         const val MODEL_COPY_BUFFER_BYTES = 256 * 1024
         const val MAX_SEARCH_DEPTH = 4
         const val MIN_MODEL_BYTES = 100L * 1024L * 1024L
+        @SuppressLint("SdCardPath")
         val EDGE_GALLERY_SEARCH_ROOTS = listOf(
             "/storage/emulated/0/Android/data/com.google.ai.edge.gallery/files",
             "/sdcard/Android/data/com.google.ai.edge.gallery/files",

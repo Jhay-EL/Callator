@@ -210,9 +210,7 @@ class CallRepository(
         } else {
             val primary = selectPrimaryCall()
             currentCall = primary
-            if (primary != null) {
-                updateCallSnapshot(primary, callStateCompat(primary))
-            }
+            primary?.let { updateCallSnapshot(it, callStateCompat(it)) }
         }
     }
 
@@ -478,8 +476,7 @@ class CallRepository(
                 onSetMuted = { pulseMuted ->
                     inCallService?.setMuted(pulseMuted)
                 },
-                restoreMutedState = { preLowSignalMuted },
-            )
+            ) { preLowSignalMuted }
         } else {
             stopLowSignalInternal()
         }
@@ -490,18 +487,17 @@ class CallRepository(
         isLowSignalActive = false
         lowSignalController.stop(
             restoreMutedState = { preLowSignalMuted },
-            onSetMuted = { restoredMuted ->
-                inCallService?.setMuted(restoredMuted)
-                isMuted = restoredMuted
-            },
-        )
+        ) { restoredMuted ->
+            inCallService?.setMuted(restoredMuted)
+            isMuted = restoredMuted
+        }
         _activeCall.value = _activeCall.value?.copy(
             isMuted = isMuted,
             isLowSignalActive = false,
         )
     }
 
-    @Suppress("DEPRECATION")
+    @Suppress("DEPRECATION", "unused")
     fun toggleBluetooth() {
         val service = inCallService ?: return
         if (!isBluetoothAvailable) return
@@ -658,7 +654,7 @@ class CallRepository(
 
         val canMerge = ((capabilities and Call.Details.CAPABILITY_MERGE_CONFERENCE) != 0) ||
             call.conferenceableCalls.isNotEmpty() ||
-            ((secondary != null) && (explicitState == Call.STATE_ACTIVE || explicitState == Call.STATE_HOLDING))
+            ((secondary != null) && ((explicitState == Call.STATE_ACTIVE) || (explicitState == Call.STATE_HOLDING)))
         val canSwap = ((capabilities and Call.Details.CAPABILITY_SWAP_CONFERENCE) != 0) ||
             (secondary != null)
 
