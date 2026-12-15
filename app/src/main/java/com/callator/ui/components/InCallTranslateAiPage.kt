@@ -2,7 +2,12 @@ package com.callator.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,12 +47,22 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,6 +80,32 @@ import com.callator.service.CaptionEntry
 import com.callator.service.SuggestionTurnGroup
 import com.callator.telecom.ActiveCallState
 import com.callator.telecom.CallUiStatus
+import kotlin.math.abs
+
+internal const val DEFAULT_SPLIT_RATIO = 0.5f
+internal const val MIN_SPLIT_RATIO = 0.22f
+internal const val MAX_SPLIT_RATIO = 0.78f
+internal const val EXPANDED_BOTTOM_SPLIT_RATIO = 0.30f
+internal const val EXPANDED_TOP_SPLIT_RATIO = 0.70f
+internal const val CENTER_SNAP_THRESHOLD = 0.035f
+
+internal fun clampSplitRatio(ratio: Float): Float =
+    ratio.coerceIn(MIN_SPLIT_RATIO, MAX_SPLIT_RATIO)
+
+internal fun snapSplitRatioIfNearCenter(ratio: Float): Float {
+    val clamped = clampSplitRatio(ratio)
+    return if (abs(clamped - DEFAULT_SPLIT_RATIO) <= CENTER_SNAP_THRESHOLD) {
+        DEFAULT_SPLIT_RATIO
+    } else {
+        clamped
+    }
+}
+
+internal fun nextSplitRatioOnTap(currentRatio: Float): Float = when {
+    currentRatio in 0.45f..0.55f -> EXPANDED_BOTTOM_SPLIT_RATIO
+    currentRatio < 0.45f -> EXPANDED_TOP_SPLIT_RATIO
+    else -> DEFAULT_SPLIT_RATIO
+}
 
 /**
  * Secondary in-call screen (Page 1, reached by swiping left): maximizes screen height for the
@@ -152,21 +193,35 @@ fun InCallTranslateAiPage(
         label = "translate_page_badge_fg",
     )
 
+    var splitRatio by remember { mutableFloatStateOf(DEFAULT_SPLIT_RATIO) }
+    var isDraggingDivider by remember { mutableStateOf(false) }
+    var containerHeightPx by remember { mutableFloatStateOf(0f) }
+    val dividerHeightDp = 24.dp
+    val dividerHeightPx = with(LocalDensity.current) { dividerHeightDp.toPx() }
+    val haptic = LocalHapticFeedback.current
+
+    val animatedSplitRatio by animateFloatAsState(
+        targetValue = splitRatio,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "translate_ai_split_ratio",
+    )
+    val effectiveSplitRatio = (if (isDraggingDivider) splitRatio else animatedSplitRatio)
+        .coerceIn(MIN_SPLIT_RATIO, MAX_SPLIT_RATIO)
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .onSizeChanged { size -> containerHeightPx = size.height.toFloat() },
     ) {
-        // 1. Live Translation Container (maximized)
+        // 1. Live Translation Container (resizable when AI Reply is enabled)
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             shape = MaterialTheme.shapes.extraLarge,
             tonalElevation = 0.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
-                .heightIn(min = 140.dp),
+                .weight(if (aiSuggestionsEnabled) effectiveSplitRatio else 1f),
         ) {
             Column(
                 modifier = Modifier
@@ -468,7 +523,36 @@ fun InCallTranslateAiPage(
             }
         }
 
-        // 2. AI Reply Suggestion Container (maximized when expanded)
+        if (aiSuggestionsEnabled) {
+            ResizableSplitDivider(
+                isDragging = isDraggingDivider,
+                heightDp = dividerHeightDp,
+                onTap = {
+                    splitRatio = nextSplitRatioOnTap(splitRatio)
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                },
+                onDragStart = {
+                    isDraggingDivider = true
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                },
+                onDragDelta = { dragAmountPx ->
+                    val usableHeight = (containerHeightPx - dividerHeightPx).coerceAtLeast(1f)
+                    splitRatio = clampSplitRatio(splitRatio + (dragAmountPx / usableHeight))
+                },
+                onDragEnd = {
+                    isDraggingDivider = false
+                    val snapped = snapSplitRatioIfNearCenter(splitRatio)
+                    if ((snapped == DEFAULT_SPLIT_RATIO) && (splitRatio != DEFAULT_SPLIT_RATIO)) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    splitRatio = snapped
+                },
+            )
+        } else {
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+
+        // 2. AI Reply Suggestion Container (resizable when enabled)
         AiReplySuggestionCard(
             aiContextProfiles = aiContextProfiles,
             activeProfileId = activeProfileId,
@@ -495,11 +579,94 @@ fun InCallTranslateAiPage(
             modifier = if (aiSuggestionsEnabled) {
                 Modifier
                     .fillMaxWidth()
-                    .weight(1f)
-                    .heightIn(min = 140.dp)
+                    .weight(1f - effectiveSplitRatio)
             } else {
                 Modifier.fillMaxWidth()
             },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ResizableSplitDivider(
+    isDragging: Boolean,
+    heightDp: androidx.compose.ui.unit.Dp,
+    onTap: () -> Unit,
+    onDragStart: () -> Unit,
+    onDragDelta: (Float) -> Unit,
+    onDragEnd: () -> Unit,
+) {
+    val lineColor by animateColorAsState(
+        targetValue = if (isDragging) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+        } else {
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        },
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "split_divider_line_color",
+    )
+    val pillColor by animateColorAsState(
+        targetValue = if (isDragging) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+        },
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "split_divider_pill_color",
+    )
+    val pillWidth by animateDpAsState(
+        targetValue = if (isDragging) 58.dp else 44.dp,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "split_divider_pill_width",
+    )
+    val pillHeight by animateDpAsState(
+        targetValue = if (isDragging) 5.dp else 4.dp,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "split_divider_pill_height",
+    )
+
+    val currentOnTap by rememberUpdatedState(onTap)
+    val currentOnDragStart by rememberUpdatedState(onDragStart)
+    val currentOnDragDelta by rememberUpdatedState(onDragDelta)
+    val currentOnDragEnd by rememberUpdatedState(onDragEnd)
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(heightDp)
+            .semantics {
+                contentDescription = "Resize live translation and AI reply panels"
+            }
+            .pointerInput(Unit) {
+                detectTapGestures(onTap = { currentOnTap() })
+            }
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragStart = { currentOnDragStart() },
+                    onDragEnd = { currentOnDragEnd() },
+                    onDragCancel = { currentOnDragEnd() },
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        currentOnDragDelta(dragAmount)
+                    },
+                )
+            },
+    ) {
+        HorizontalDivider(
+            thickness = 1.dp,
+            color = lineColor,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp),
+        )
+        Box(
+            modifier = Modifier
+                .width(pillWidth)
+                .height(pillHeight)
+                .clip(CircleShape)
+                .background(pillColor),
         )
     }
 }
