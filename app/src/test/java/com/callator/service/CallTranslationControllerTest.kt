@@ -230,7 +230,7 @@ class CallTranslationControllerTest {
             "calling a doctor to get a medical certificate because im sick",
             stateAfterIntention.activeIntention
         )
-        assertEquals(4, intentionRepo.state.value.presets.size)
+        assertEquals(5, intentionRepo.state.value.presets.size)
         assertEquals(1, stateAfterIntention.suggestions.size)
         assertTrue(stateAfterIntention.suggestions[0].english.contains("medical certificate"))
         assertEquals(1, inferenceCount.get())
@@ -372,6 +372,39 @@ class CallTranslationControllerTest {
         )
         assertTrue(controller.uiState.value.captions[0].isFinal)
         assertEquals(1, inferenceCount.get())
+    }
+
+    @Test
+    fun singleWordBackchannelDoesNotAutoTriggerSuggestions() = runBlocking {
+        val inferenceCount = AtomicInteger(0)
+        val fakeModel = createFakeModel(
+            streamChunks = listOf("1. Certo! || Sure!"),
+            onGenerateRequest = { inferenceCount.incrementAndGet() }
+        )
+        val context = createTestContext(tempFolder.root)
+        val settingsRepo = SettingsRepository(context).apply {
+            setAiSuggestionsEnabled(true)
+        }
+        val aiContextRepo = AiContextRepository(File(tempFolder.root, "ai_context/profiles.json"))
+        val suggestionClient = OnDeviceReplySuggestionClient(modelProvider = { fakeModel })
+        val controller = CallTranslationController(
+            context = context,
+            settingsRepository = settingsRepo,
+            aiContextRepository = aiContextRepo,
+            shizukuAudioBridge = null,
+            onDeviceSuggestionClient = suggestionClient,
+            onDeviceTranslationManager = OnDeviceTranslationManager(suggestionClient)
+        )
+
+        controller.upsertCaptionSegment(
+            segmentId = "backchannel-1",
+            originalSpeech = "Sì",
+            translatedEnglish = "Yes",
+            isTurnComplete = true,
+            deferTts = false
+        )
+        delay(350)
+        assertEquals(0, inferenceCount.get())
     }
 
     @Test

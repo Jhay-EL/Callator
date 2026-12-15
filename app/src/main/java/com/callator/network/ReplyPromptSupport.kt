@@ -75,10 +75,11 @@ internal object ReplyPromptSupport {
             "NEVER say 'sono disponibile' to offer business services, 'per quante persone desidera prenotare', or 'come posso aiutarla' " +
             "unless USER NOTEPAD explicitly states that is your job, " +
             "and NEVER refer to the user in the third person or offer to connect/transfer the call. " +
-            "ALWAYS respond directly to what OTHER SPEAKER JUST SAID first: " +
-            "if they asked a question, answer THAT exact question using ONLY the relevant fact from USER NOTEPAD (if missing, reply politely without inventing facts); " +
-            "if they explained or shared information, briefly acknowledge or react to that exact topic. " +
-            "Treat CALL INTENTION as background context for your overall goal — NEVER repeat CALL INTENTION or ask unrelated questions from USER NOTEPAD when the other speaker is asking you something or explaining something."
+            "ALWAYS ground every reply directly in what OTHER SPEAKER JUST SAID and the current conversation topic — NEVER output random, generic, or off-topic sentences. " +
+            "If they asked a question or asked about you, answer THAT exact question directly as a clear statement using ONLY the matching facts from USER NOTEPAD and CALL INTENTION (if a detail is missing, reply politely without inventing facts). " +
+            "If they explained, shared information, or made an offer, respond directly to THAT exact topic by acknowledging, agreeing, or sharing relevant details about yourself from USER NOTEPAD and CALL INTENTION. " +
+            "Prefer clear statements (answering, agreeing, or telling about yourself) instead of asking questions; do NOT default to asking questions or end every reply with a question — only include a brief topic-relevant question in at most one option when naturally needed. " +
+            "Treat CALL INTENTION as background context and call-specific facts — draw only what fits this turn, and NEVER dump the whole CALL INTENTION or ask unrelated questions from USER NOTEPAD."
         return when (language) {
             AiSuggestionLanguage.BILINGUAL_IT_EN ->
                 "$identityRule $toneRule " +
@@ -186,9 +187,9 @@ internal object ReplyPromptSupport {
             cleanIntention.isNotEmpty() -> {
                 append(
                     "TURN: Opening sentence before conversation starts (answering incoming call while YOU have YOUR CALL INTENTION). " +
-                        "Provide 2 distinct, natural opening options spoken in first person ('I'/'io'): " +
-                        "1) Polite phone greeting introducing yourself from USER NOTEPAD (e.g., your name) and naturally bringing up YOUR CALL INTENTION (or confirming if they are calling about it); " +
-                        "2) Brief polite answer inviting the caller to speak while referencing YOUR CALL INTENTION. " +
+                        "Provide 2 distinct, natural opening options spoken in first person ('I'/'io') as polite statements (not staff questions): " +
+                        "1) Polite phone greeting introducing yourself from USER NOTEPAD (e.g., your name) and naturally bringing up YOUR CALL INTENTION or confirming you are ready to talk about it; " +
+                        "2) Brief polite answer inviting the other speaker to go ahead while mentioning a relevant detail from YOUR CALL INTENTION. " +
                         "NEVER invent unstated facts and NEVER offer customer service unless USER NOTEPAD states that is your job.",
                 )
             }
@@ -198,7 +199,7 @@ internal object ReplyPromptSupport {
                     "TURN: Opening sentence before conversation starts (outgoing call answered). " +
                         "Provide 2 distinct, natural opening options spoken in first person ('I'/'io') as the caller initiating the call: " +
                         "1) Polite phone greeting + brief self-introduction from USER NOTEPAD (name and any relevant purpose/context from USER NOTEPAD if present); " +
-                        "2) Concise opener confirming it is a good time to speak and stating what you are calling regarding based on USER NOTEPAD (never invent facts, never ask 'how can I help you' or offer service).",
+                        "2) Concise opener stating what you are calling regarding based on USER NOTEPAD or confirming it is a good time to speak (never invent facts, never ask 'how can I help you' or offer service).",
                 )
             }
 
@@ -206,8 +207,8 @@ internal object ReplyPromptSupport {
                 append(
                     "TURN: Opening sentence before conversation starts (answering incoming call). " +
                         "Provide 2 distinct, natural opening options spoken in first person ('I'/'io') tailored to USER NOTEPAD: " +
-                        "1) Natural phone greeting introducing yourself from USER NOTEPAD when helpful (e.g., 'Pronto, buongiorno, sono...') and inviting the caller to go ahead (or referencing expected call context if stated in USER NOTEPAD); " +
-                        "2) Brief polite greeting asking who is calling or how you can understand them clearly, without inventing facts.",
+                        "1) Natural phone greeting introducing yourself from USER NOTEPAD as a statement (e.g., 'Pronto, buongiorno, sono...') and inviting the other speaker to go ahead (or referencing expected call context if stated in USER NOTEPAD); " +
+                        "2) Brief polite greeting confirming you can hear them and are ready to listen, without inventing facts or sounding like customer service.",
                 )
             }
         }
@@ -249,30 +250,51 @@ internal object ReplyPromptSupport {
                 if (cleanIntention.isNotEmpty()) {
                     append("CALL INTENTION: ")
                     append(cleanIntention)
-                    append(" (background goal; YOU are the requester/customer — NEVER answer as staff, and do NOT repeat this when answering a direct question.)\n")
+                    append(" (your goal and relevant facts; YOU are the requester/applicant — NEVER answer as staff, use only the facts that fit this turn, and do NOT dump or repeat this whole note.)\n")
                 }
                 append('\n')
             } else if (cleanIntention.isNotEmpty() || (callDirection == CallDirection.OUTGOING)) {
-                append("REMINDER: YOU are the requester/caller (NEVER answer as staff); use CALL INTENTION as background context only.\n\n")
+                append("REMINDER: YOU are the requester/caller (NEVER answer as staff); use facts from your notes and CALL INTENTION only when relevant to what OTHER SPEAKER JUST SAID.\n\n")
             }
             append("OTHER SPEAKER (RECENT):\n")
             append(transcriptBlock)
             append("\n\nOTHER SPEAKER JUST SAID:\n")
             append(latestBlock)
-            if (isLikelyQuestion(latestTurn)) {
-                append(
-                    "\n\nTASK: Directly answer the exact question in OTHER SPEAKER JUST SAID using ONLY the matching fact from your notes " +
-                        "(if that detail is not in your notes, politely say you can discuss or confirm it). " +
-                        "Do NOT ask unrelated questions or repeat CALL INTENTION.",
-                )
-            } else {
-                append(
-                    "\n\nTASK: Respond directly and briefly to what OTHER SPEAKER JUST SAID " +
-                        "(acknowledge, confirm, or react to THAT exact topic only). " +
-                        "Do NOT ask unrelated questions from your notes or repeat CALL INTENTION unless it directly fits this turn.",
-                )
+            when {
+                isSelfIntroPrompt(latestTurn) -> {
+                    append(
+                        "\n\nTASK: Directly answer the exact question in OTHER SPEAKER JUST SAID by telling about yourself with a clear statement (not a question) " +
+                            "using the most relevant facts from your notes and CALL INTENTION (such as your background, experience, availability, or languages). " +
+                            "Do NOT ask unrelated questions or repeat CALL INTENTION verbatim.",
+                    )
+                }
+
+                isLikelyQuestion(latestTurn) -> {
+                    append(
+                        "\n\nTASK: Directly answer the exact question in OTHER SPEAKER JUST SAID with a clear statement (not a question) " +
+                            "using ONLY the matching facts from your notes and CALL INTENTION " +
+                            "(if that detail is not in your notes, politely say you can discuss or confirm it). " +
+                            "Option 2 may add one closely related fact about yourself on the same topic. " +
+                            "Do NOT ask unrelated questions or repeat CALL INTENTION.",
+                    )
+                }
+
+                else -> {
+                    append(
+                        "\n\nTASK: Respond directly and briefly to what OTHER SPEAKER JUST SAID " +
+                            "(acknowledge, agree, confirm, or share one relevant fact about yourself from your notes and CALL INTENTION that directly matches THAT exact topic). " +
+                            "Prefer statements over questions. Do NOT ask unrelated questions from your notes or output random off-topic sentences, " +
+                            "and do NOT repeat CALL INTENTION unless it directly fits this turn.",
+                    )
+                }
             }
         }
+    }
+
+    internal fun isSelfIntroPrompt(turn: TranscriptTurnInput): Boolean {
+        val combined = "${turn.originalSpeech} ${turn.translatedEnglish}".trim().lowercase()
+        if (combined.isEmpty()) return false
+        return SELF_INTRO_CUES.any { cue -> combined.contains(cue) }
     }
 
     internal fun isLikelyQuestion(turn: TranscriptTurnInput): Boolean {
@@ -280,8 +302,66 @@ internal object ReplyPromptSupport {
         if (combined.isEmpty()) return false
         if (combined.contains('?')) return true
         val lower = combined.lowercase()
-        return QUESTION_CUES.any { cue -> lower.contains(cue) }
+        return SELF_INTRO_CUES.any { cue -> lower.contains(cue) } ||
+            QUESTION_CUES.any { cue -> lower.contains(cue) }
     }
+
+    /**
+     * When replying to the other speaker on a non-opening turn and the model returns both a
+     * declarative statement and a question, surface the statement first so suggestions do not
+     * lead with a question when a direct answer or self-introduction statement is available.
+     */
+    fun prioritizeDirectStatements(
+        suggestions: List<ReplySuggestion>,
+        isOpeningTurn: Boolean = false,
+    ): List<ReplySuggestion> {
+        if (isOpeningTurn || (suggestions.size < 2)) return suggestions
+        val indexed = suggestions.withIndex()
+        val hasStatement = indexed.any { !isQuestionSuggestion(it.value) }
+        val hasQuestion = indexed.any { isQuestionSuggestion(it.value) }
+        if (!hasStatement || !hasQuestion) return suggestions
+        return indexed
+            .sortedWith(compareBy<IndexedValue<ReplySuggestion>> { isQuestionSuggestion(it.value) }.thenBy { it.index })
+            .map { it.value }
+    }
+
+    private fun isQuestionSuggestion(suggestion: ReplySuggestion): Boolean {
+        val primary = suggestion.italian.trim().ifEmpty { suggestion.english.trim() }
+        val secondary = suggestion.english.trim()
+        return primary.endsWith("?") || (primary.isEmpty() && secondary.endsWith("?"))
+    }
+
+    private val SELF_INTRO_CUES = listOf(
+        "mi racconti di",
+        "mi parli di",
+        "mi parli delle sue",
+        "mi parli della sua",
+        "parlami di",
+        "parlami delle tue",
+        "parlami della tua",
+        "mi dica qualcosa di",
+        "dimmi qualcosa di",
+        "si presenti",
+        "presentati",
+        "che esperienze ha",
+        "che esperienze hai",
+        "quali esperienze",
+        "qual è la sua esperienza",
+        "qual e la sua esperienza",
+        "di cosa si occupava",
+        "di cosa ti occupavi",
+        "tell me about yourself",
+        "tell me about your",
+        "tell us about yourself",
+        "introduce yourself",
+        "talk about yourself",
+        "what is your experience",
+        "what's your experience",
+        "what is your background",
+        "what's your background",
+        "what was your last job",
+        "what was your previous job",
+    )
 
     private val QUESTION_CUES = listOf(
         "quanto ",
@@ -301,15 +381,82 @@ internal object ReplyPromptSupport {
         "sa whatsapp",
         "può venire",
         "puo venire",
+        "come si chiama",
+        "come ti chiami",
+        "quanti anni",
+        "dove abita",
+        "dove abiti",
+        "dove vive",
+        "dove vivi",
+        "ha esperienza",
+        "hai esperienza",
+        "che esperienza",
+        "ha la patente",
+        "hai la patente",
+        "ha i documenti",
+        "hai i documenti",
+        "ha il permesso",
+        "hai il permesso",
+        "parla italiano",
+        "parli italiano",
+        "parla inglese",
+        "parli inglese",
+        "che lingue",
+        "è disponibile",
+        "e disponibile",
+        "sei disponibile",
+        "può lavorare",
+        "puo lavorare",
+        "puoi lavorare",
+        "può iniziare",
+        "puo iniziare",
+        "puoi iniziare",
+        "quando può",
+        "quando puo",
+        "quando puoi",
+        "che lavoro",
+        "cosa faceva",
+        "cosa facevi",
+        "dove lavorava",
+        "dove lavoravi",
+        "lavora attualmente",
+        "lavori attualmente",
+        "sta lavorando",
+        "stai lavorando",
+        "mi può dire",
+        "mi puo dire",
+        "mi puoi dire",
         "how much",
         "how many",
         "how long",
+        "how old are you",
         "where do you",
+        "where are you",
         "when can you",
         "when could you",
         "what time",
+        "what is your",
+        "what's your",
+        "what are your",
+        "what was your",
         "who do you",
         "do you have",
+        "do you speak",
+        "do you work",
+        "do you live",
+        "are you available",
+        "are you free",
+        "are you working",
+        "are you open",
+        "can you start",
+        "can you work",
+        "could you work",
+        "would you work",
+        "will you work",
+        "have you worked",
+        "did you work",
+        "can you tell me",
+        "could you tell me",
         "wanted to know",
         "i asked you",
     )

@@ -980,8 +980,12 @@ class CallTranslationController(
                 if ((turnKey != lastAutoSuggestedKey) && shouldAutoTrigger(latestCaption)) {
                     lastAutoSuggestedKey = turnKey
                     captionsToSuggest = current
-                    isQuestion = latestCaption.translatedEnglish.contains("?") ||
-                        latestCaption.originalSpeech.contains("?")
+                    isQuestion = ReplyPromptSupport.isLikelyQuestion(
+                        TranscriptTurnInput(
+                            originalSpeech = latestCaption.originalSpeech,
+                            translatedEnglish = latestCaption.translatedEnglish,
+                        ),
+                    )
                 }
             }
         }
@@ -1030,8 +1034,12 @@ class CallTranslationController(
                 if (!wasAlreadyFinal && (turnKey != lastAutoSuggestedKey) && shouldAutoTrigger(updatedEntry)) {
                     lastAutoSuggestedKey = turnKey
                     captionsToSuggest = current
-                    isQuestion = updatedEntry.translatedEnglish.contains("?") ||
-                        updatedEntry.originalSpeech.contains("?")
+                    isQuestion = ReplyPromptSupport.isLikelyQuestion(
+                        TranscriptTurnInput(
+                            originalSpeech = updatedEntry.originalSpeech,
+                            translatedEnglish = updatedEntry.translatedEnglish,
+                        ),
+                    )
                 }
             }
         }
@@ -1056,8 +1064,9 @@ class CallTranslationController(
         if (!settingsRepository.settings.value.aiSuggestionsEnabled) return false
         val combined = "${latest.translatedEnglish} ${latest.originalSpeech}".trim()
         if (combined.contains("?")) return true
-        val words = combined.split(WHITESPACE_REGEX).count { it.isNotBlank() }
-        return words >= MIN_AUTO_SUGGEST_WORDS
+        val enWords = latest.translatedEnglish.trim().split(WHITESPACE_REGEX).count { it.isNotBlank() }
+        val itWords = latest.originalSpeech.trim().split(WHITESPACE_REGEX).count { it.isNotBlank() }
+        return maxOf(enWords, itWords) >= MIN_AUTO_SUGGEST_WORDS
     }
 
     private fun currentOpeningKeyLocked(): String = with(settingsRepository.settings.value) {
@@ -1162,7 +1171,7 @@ class CallTranslationController(
             listOf(
                 TranscriptTurnInput(
                     originalSpeech = "",
-                    translatedEnglish = "(Call just connected; caller has not spoken yet.)",
+                    translatedEnglish = "(Call just connected; other speaker has not spoken yet.)",
                 ),
             )
         } else {

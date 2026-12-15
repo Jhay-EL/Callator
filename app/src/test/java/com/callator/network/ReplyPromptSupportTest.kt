@@ -382,4 +382,79 @@ class ReplyPromptSupportTest {
             ),
         )
     }
+
+    @Test
+    fun promptsFavorRelevantStatementsAndSelfIntroductionOverAlwaysAskingQuestions() {
+        val system = ReplyPromptSupport.buildSystemPrompt()
+        assertTrue(system.contains("Prefer clear statements"))
+        assertTrue(system.contains("telling about yourself"))
+        assertTrue(system.contains("NEVER output random, generic, or off-topic sentences"))
+        assertTrue(system.contains("USER NOTEPAD and CALL INTENTION"))
+
+        val selfIntroPrompt = ReplyPromptSupport.buildTurnsPrompt(
+            recentTurns = emptyList(),
+            latestTurn = TranscriptTurnInput(
+                originalSpeech = "Mi parli delle sue esperienze lavorative.",
+                translatedEnglish = "Tell me about your work experience.",
+            ),
+            callIntention = "Goal: Responding to a job offer.",
+            callDirection = CallDirection.INCOMING,
+        )
+        assertTrue(ReplyPromptSupport.isSelfIntroPrompt(
+            TranscriptTurnInput("Mi parli delle sue esperienze lavorative.", "Tell me about your work experience.")
+        ))
+        assertTrue(selfIntroPrompt.contains("telling about yourself with a clear statement (not a question)"))
+        assertTrue(selfIntroPrompt.contains("your notes and CALL INTENTION"))
+
+        val driverLicenseQuestion = TranscriptTurnInput(
+            originalSpeech = "Ha la patente",
+            translatedEnglish = "Do you have a driver's license",
+        )
+        assertTrue(ReplyPromptSupport.isLikelyQuestion(driverLicenseQuestion))
+        val questionPrompt = ReplyPromptSupport.buildTurnsPrompt(
+            recentTurns = emptyList(),
+            latestTurn = driverLicenseQuestion,
+            callIntention = "Goal: Responding to a job offer.",
+            callDirection = CallDirection.INCOMING,
+        )
+        assertTrue(questionPrompt.contains("with a clear statement (not a question)"))
+        assertTrue(questionPrompt.contains("your notes and CALL INTENTION"))
+
+        val jobOfferStatement = ReplyPromptSupport.buildTurnsPrompt(
+            recentTurns = emptyList(),
+            latestTurn = TranscriptTurnInput(
+                originalSpeech = "Abbiamo un'offerta di lavoro per pulizie part-time a Milano.",
+                translatedEnglish = "We have a part-time cleaning job offer in Milan.",
+            ),
+            callIntention = "Goal: Responding to a job offer.",
+            callDirection = CallDirection.INCOMING,
+        )
+        assertTrue(jobOfferStatement.contains("share one relevant fact about yourself"))
+        assertTrue(jobOfferStatement.contains("Prefer statements over questions"))
+    }
+
+    @Test
+    fun prioritizeDirectStatementsSurfacesStatementsBeforeQuestionsOnReplyTurns() {
+        val question = ReplySuggestion(
+            italian = "A che ora inizia il turno?",
+            english = "What time does the shift start?",
+        )
+        val statement = ReplySuggestion(
+            italian = "Sì, ho esperienza nelle pulizie e sono disponibile subito.",
+            english = "Yes, I have cleaning experience and I am available immediately.",
+        )
+
+        val ordered = ReplyPromptSupport.prioritizeDirectStatements(
+            suggestions = listOf(question, statement),
+            isOpeningTurn = false,
+        )
+        assertEquals(listOf(statement, question), ordered)
+
+        // Opening turns preserve original order.
+        val openingOrdered = ReplyPromptSupport.prioritizeDirectStatements(
+            suggestions = listOf(question, statement),
+            isOpeningTurn = true,
+        )
+        assertEquals(listOf(question, statement), openingOrdered)
+    }
 }

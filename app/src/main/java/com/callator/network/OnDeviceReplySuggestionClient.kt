@@ -657,7 +657,7 @@ class OnDeviceReplySuggestionClient(
                 lastWarmupPrefixHash = unifiedPrefix.hashCode()
 
                 val filterRoleReversed: (List<ReplySuggestion>) -> List<ReplySuggestion> = { list ->
-                    list.filterNot {
+                    val roleSafe = list.filterNot {
                         ReplyPromptSupport.isRoleReversedSuggestion(
                             suggestion = it,
                             userNotepad = userNotepad,
@@ -665,6 +665,10 @@ class OnDeviceReplySuggestionClient(
                             callIntention = cleanIntention,
                         )
                     }
+                    ReplyPromptSupport.prioritizeDirectStatements(
+                        suggestions = roleSafe,
+                        isOpeningTurn = isOpeningTurn,
+                    )
                 }
                 val safePartialCallback: (List<ReplySuggestion>) -> Unit = { partialList ->
                     val safe = filterRoleReversed(partialList)
@@ -1058,9 +1062,9 @@ class OnDeviceReplySuggestionClient(
         private val CACHE_CREATE_TIMEOUT = 2_500.milliseconds
         private val STATUS_TIMEOUT = 3_000.milliseconds
         private const val AICORE_TIMEOUT_COOLDOWN_MS = 2_500L
-        private const val MAX_TOKENS_BILINGUAL = 104
+        private const val MAX_TOKENS_BILINGUAL = 128
         private const val MAX_OPENING_TOKENS_BILINGUAL = 152
-        private const val MAX_TOKENS_SINGLE_LANGUAGE = 72
+        private const val MAX_TOKENS_SINGLE_LANGUAGE = 80
         private const val MAX_OPENING_TOKENS_SINGLE_LANGUAGE = 96
         private const val MAX_OPENING_CACHE_ENTRIES = 12
 

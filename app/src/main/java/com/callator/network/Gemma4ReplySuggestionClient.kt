@@ -116,7 +116,7 @@ class Gemma4ReplySuggestionClient(
         }
 
         val filterRoleReversed: (List<ReplySuggestion>) -> List<ReplySuggestion> = { list ->
-            list.filterNot {
+            val roleSafe = list.filterNot {
                 ReplyPromptSupport.isRoleReversedSuggestion(
                     suggestion = it,
                     userNotepad = userNotepad,
@@ -124,6 +124,10 @@ class Gemma4ReplySuggestionClient(
                     callIntention = cleanIntention,
                 )
             }
+            ReplyPromptSupport.prioritizeDirectStatements(
+                suggestions = roleSafe,
+                isOpeningTurn = isOpeningTurn,
+            )
         }
         val safePartialCallback: (List<ReplySuggestion>) -> Unit = { partialList ->
             val safe = filterRoleReversed(partialList)
@@ -275,9 +279,9 @@ class Gemma4ReplySuggestionClient(
     private companion object {
         const val TAG = "Gemma4ReplyClient"
         const val MAX_OPENING_CACHE_ENTRIES = 8
-        const val MAX_TOKENS_BILINGUAL = 96
+        const val MAX_TOKENS_BILINGUAL = 128
         const val MAX_OPENING_TOKENS_BILINGUAL = 160
-        const val MAX_TOKENS_SINGLE_LANGUAGE = 64
+        const val MAX_TOKENS_SINGLE_LANGUAGE = 80
         const val MAX_OPENING_TOKENS_SINGLE_LANGUAGE = 96
         const val INFERENCE_TIMEOUT_MS = 12_000L
     }
